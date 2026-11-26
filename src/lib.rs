@@ -37,7 +37,7 @@ use view::Focus;
 
 pub(crate) const ID: &str = "jei";
 /// Whether `datapack_sync` asks the server for its recipe types (see that hook).
-const SYNC_RECIPE_TYPES: bool = false;
+const SYNC_RECIPE_TYPES: bool = true;
 
 /// A translation, or the fallback when no language has the key.
 /// A screen's background dim (`Screen.renderTransparentBackground`: 16, 16, 16 at 160 of 255).
@@ -349,8 +349,8 @@ impl Hooks for Mod {
     /// vanilla's and the content mods' recipes: without this, no card showed a native mod's recipe (AE2's controller,
     /// processors and inscriber, `/jei show ae2:controller` found nothing). Other mods' answers add to this one.
     ///
-    /// Off for now: on the Nightly of 2026-11-20 any type asked for here made rejoining a saved world drop with
-    /// "End of stream" (sunrise-org/sunrise#4060). Turn it back on when that is fixed.
+    /// Was off in 0.5.3-0.5.6: on the Nightly of 2026-11-20 any type asked for here made rejoining a saved world drop
+    /// with "End of stream" (sunrise-org/sunrise#4060, fixed by #3479 in Dev 7cfdf81 and later).
     fn datapack_sync(&self, _host: &mut dyn ServerHost, event: &mut DatapackSyncEvent<'_>) {
         if !SYNC_RECIPE_TYPES {
             return;
