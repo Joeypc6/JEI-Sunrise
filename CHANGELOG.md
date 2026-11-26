@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Recipe cards: `RecipeDef::animated_dir` animates a sprite part as JEI's `IDrawableAnimated`: the side it starts from (`AnimStart`), inverted or not, and ticks per cycle. A furnace's flame burns down (`Top`, inverted) and an energy bar can drain. `animated` (left to right) is unchanged.
+
 ## 0.5.3 (2026-11-21)
 
 - Fixes rejoining a saved world on the Sunrise Nightly of 2026-11-20: with 0.5.2 the game dropped the connection a few

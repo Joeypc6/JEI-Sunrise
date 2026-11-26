@@ -78,6 +78,8 @@ pub struct RecipeDef {
     /// Sprite parts revealed left to right over a period in ms, again and again (JEI's animated arrow):
     /// (sprite, [u, v, w, h], [x, y], period).
     pub animated: Vec<(String, [f32; 4], [f32; 2], u32)>,
+    /// Sprite parts animated as JEI's `IDrawableAnimated` (`RecipeDef::animated_dir`).
+    pub animations: Vec<Animation>,
     /// Lines centred on x: (where, text, ARGB colour), as `texts`.
     pub centered: Vec<([f32; 2], String, u32)>,
     /// No slot frames: the background draws its own (or none, as Java's cast slot).
@@ -86,9 +88,112 @@ pub struct RecipeDef {
     pub sprites_under: Vec<(String, [f32; 4], [f32; 2])>,
 }
 
+/// The side an animated sprite part starts from (JEI's `IDrawableAnimated.StartDirection`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnimStart {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// A sprite part animated as JEI's `DrawableAnimated` (`RecipeDef::animated_dir`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Animation {
+    pub sprite: String,
+    /// [u, v, w, h] of the part in the sprite.
+    pub uv: [f32; 4],
+    /// Where its top left goes on the card.
+    pub at: [f32; 2],
+    pub ticks_per_cycle: u32,
+    pub start: AnimStart,
+    pub inverted: bool,
+}
+
+impl Animation {
+    /// The part to draw at `millis`: ([u, v, w, h], [x, y] offset from `at`), as JEI's
+    /// `DrawableAnimated.draw` masks it with `TickTimer.getValue` (whole pixels, one cycle every
+    /// `ticks_per_cycle` × 50 ms). `None` when nothing shows.
+    pub fn part(&self, millis: u64) -> Option<([f32; 4], [f32; 2])> {
+        let (w, h) = (self.uv[2].max(0.0) as i64, self.uv[3].max(0.0) as i64);
+        let start = if self.inverted {
+            match self.start {
+                AnimStart::Top => AnimStart::Bottom,
+                AnimStart::Bottom => AnimStart::Top,
+                AnimStart::Left => AnimStart::Right,
+                AnimStart::Right => AnimStart::Left,
+            }
+        } else {
+            self.start
+        };
+        let max = if matches!(start, AnimStart::Top | AnimStart::Bottom) { h } else { w };
+        if max <= 0 {
+            return None;
+        }
+        let ms = self.ticks_per_cycle as i64 * 50;
+        let passed = (millis % ms as u64) as i64;
+        let mut value = (passed * (max + 1)).div_euclid(ms);
+        if !self.inverted {
+            value = max - value;
+        }
+        let (mut top, mut bottom, mut left, mut right) = (0, 0, 0, 0);
+        match start {
+            AnimStart::Top => bottom = value,
+            AnimStart::Bottom => top = value,
+            AnimStart::Left => right = value,
+            AnimStart::Right => left = value,
+        }
+        let (dw, dh) = (w - left - right, h - top - bottom);
+        if dw <= 0 || dh <= 0 {
+            return None;
+        }
+        let (l, t) = (left as f32, top as f32);
+        Some(([self.uv[0] + l, self.uv[1] + t, dw as f32, dh as f32], [l, t]))
+    }
+}
+
+#[cfg(test)]
+mod animation_tests {
+    use super::*;
+
+    fn anim(start: AnimStart, inverted: bool) -> Animation {
+        Animation { sprite: "s".into(), uv: [10.0, 20.0, 14.0, 14.0], at: [0.0, 0.0], ticks_per_cycle: 300, start, inverted }
+    }
+
+    #[test]
+    fn a_flame_burns_down_from_the_top() {
+        // JEI's furnace flame: (TOP, inverted): full at the cycle's start, gone at its end.
+        let a = anim(AnimStart::Top, true);
+        assert_eq!(a.part(0), Some(([10.0, 20.0, 14.0, 14.0], [0.0, 0.0])));
+        let half = a.part(7_500).unwrap();
+        assert_eq!(half.0[3], 7.0, "half way the top half is gone");
+        assert_eq!(half.1, [0.0, 7.0]);
+        assert_eq!(half.0[1], 27.0);
+        assert_eq!(a.part(14_999), None);
+    }
+
+    #[test]
+    fn an_arrow_fills_from_the_left() {
+        let a = anim(AnimStart::Left, false);
+        assert_eq!(a.part(0), None);
+        let half = a.part(7_500).unwrap();
+        assert_eq!((half.0[2], half.1), (7.0, [0.0, 0.0]));
+        assert_eq!(a.part(14_999).unwrap().0[2], 14.0);
+    }
+
+    #[test]
+    fn a_bar_drains_from_the_bottom_up() {
+        // (BOTTOM, false): the part shows from the bottom up, growing; inverted shrinks it.
+        let up = anim(AnimStart::Bottom, false).part(7_500).unwrap();
+        assert_eq!((up.0[3], up.1), (7.0, [0.0, 7.0]));
+        let down = anim(AnimStart::Bottom, true).part(7_500).unwrap();
+        assert_eq!((down.0[3], down.1), (7.0, [0.0, 0.0]));
+    }
+}
+
 impl RecipeDef {
     pub fn new(id: &str, size: [f32; 2]) -> Self {
-        Self { id: id.to_owned(), size, slots: Vec::new(), fluids: Vec::new(), texts: Vec::new(), arrow: None, shapeless: false, background: None, hovers: Vec::new(), sprites: Vec::new(), bare_fluids: Vec::new(), icons: Vec::new(), animated: Vec::new(), centered: Vec::new(), frameless: false, sprites_under: Vec::new() }
+        Self { id: id.to_owned(), size, slots: Vec::new(), fluids: Vec::new(), texts: Vec::new(), arrow: None, shapeless: false, background: None, hovers: Vec::new(), sprites: Vec::new(), bare_fluids: Vec::new(), icons: Vec::new(), animated: Vec::new(), animations: Vec::new(), centered: Vec::new(), frameless: false, sprites_under: Vec::new() }
     }
     fn slot(mut self, x: f32, y: f32, role: SlotRole, items: &[(&str, u32)]) -> Self {
         self.slots.push(SlotDef { x, y, role, items: items.iter().map(|(i, n)| ((*i).to_owned(), *n)).collect(), chance: None });
@@ -170,6 +275,15 @@ impl RecipeDef {
     /// `buildAnimated(.., StartDirection.LEFT, false)`; added 2026-11-14).
     pub fn animated(mut self, sprite: &str, uv: [f32; 4], x: f32, y: f32, period_ms: u32) -> Self {
         self.animated.push((sprite.to_owned(), uv, [x, y], period_ms.max(1)));
+        self
+    }
+    /// Sprite part `uv` drawn at (x, y) and animated as JEI's
+    /// `guiHelper.createAnimatedDrawable(drawable, ticks_per_cycle, start, inverted)`: the side the
+    /// animation starts from, and `inverted` to run it the other way. A furnace's flame that burns
+    /// down is `(AnimStart::Top, true)`; an arrow that fills from the left is `(AnimStart::Left, false)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn animated_dir(mut self, sprite: &str, uv: [f32; 4], x: f32, y: f32, ticks_per_cycle: u32, start: AnimStart, inverted: bool) -> Self {
+        self.animations.push(Animation { sprite: sprite.to_owned(), uv, at: [x, y], ticks_per_cycle: ticks_per_cycle.max(1), start, inverted });
         self
     }
     /// As `sprite`, but drawn under the slots (a slot frame of the mod's own; added 2026-11-14).

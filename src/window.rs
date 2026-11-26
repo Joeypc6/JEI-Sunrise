@@ -551,6 +551,11 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
             draw.sprite(sprite, [uv[0], uv[1], shown, uv[3]], [x + p[0], y + p[1], shown, uv[3]], None);
         }
     }
+    for a in &card.animations {
+        if let Some((uv, off)) = a.part(jei.millis) {
+            draw.sprite(&a.sprite, uv, [x + a.at[0] + off[0], y + a.at[1] + off[1], uv[2], uv[3]], None);
+        }
+    }
     for (p, t, colour) in &card.centered {
         let text = text_of(host, t);
         let tw = draw.text_width(&text);
