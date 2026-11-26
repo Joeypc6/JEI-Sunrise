@@ -430,9 +430,19 @@ impl Hooks for Mod {
                 Action::Give(item, count) => {
                     let count = host.max_stack_size(item).unwrap_or(64).min(count);
                     if let Some(stack) = ItemStack::new(item, count)
-                        && let Err(e) = host.give_stack(&stack)
+                        && let Some(player) = host.local_player()
                     {
-                        eprintln!("[jei] give: {e}");
+                        match player.give_creative(host, &stack) {
+                            Ok(_) => {}
+                            // Out of creative, JEI's cheat mode asks the server, which checks the
+                            // player may (`/give`, operator level 2).
+                            Err(CreativeGiveError::NotCreative) => {
+                                if let Some(id) = item.id(host) {
+                                    let _ = host.send_chat(&format!("/give @s {id} {count}"));
+                                }
+                            }
+                            Err(e) => eprintln!("[jei] give: {e:?}"),
+                        }
                     }
                 }
                 Action::SaveBookmarks => with(|j| bookmarks::save(j, host)),
@@ -760,14 +770,41 @@ impl Hooks for Mod {
 
     fn register_client_commands(&self, _host: &mut dyn ClientHost, event: &mut RegisterClientCommandsEvent<'_>) {
         for usage in ["jei", "jei debug", "jei search [text:text]", "jei show <item:item>", "jei uses <item:item>", "jei why <item:item>", "jei areas", "jei bookmarks clear"] { // jeiA: why
-            event.commands.push(Command::new(usage));
+            event.commands.push(Command::new(usage).executes_client(move |host, invocation| {
+                // The usage's words, then each argument as typed (JEI's own parsing below).
+                let mut line = usage.split(' ').take_while(|w| !w.starts_with('<') && !w.starts_with('[')).collect::<Vec<_>>().join(" ");
+                for name in ["text", "item"] {
+                    match invocation.argument(name) {
+                        Some(CommandArgumentValue::String(t)) => line = format!("{line} {t}"),
+                        Some(CommandArgumentValue::Item(stack)) => {
+                            if let Some(id) = stack.item().id(host) {
+                                line = format!("{line} {id}");
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let _ = jei_command(host, &line);
+                Some(1)
+            }));
         }
     }
 
-    /// `/jei search <text>` sets the panel's filter as typing in its box does; `/jei show|uses <item>` opens the
-    /// window when a container screen is next open; `/jei bookmarks clear`.
-    fn command(&self, _host: &mut dyn ClientHost, event: &mut CommandEvent<'_>) -> Flow {
-        let line = event.command.trim_start_matches('/');
+
+    fn screen_closing(&self, _host: &dyn ClientHost, _event: &mut ScreenClosingEvent<'_>) {
+        with(|j| {
+            j.close();
+            j.dragging = None;
+            j.bar_rect = None;
+            j.checks.clear();
+        });
+    }
+}
+
+/// `/jei search <text>` sets the panel's filter as typing in its box does; `/jei show|uses <item>` opens the
+/// window when a container screen is next open; `/jei bookmarks clear`.
+fn jei_command(_host: &mut dyn ClientHost, line: &str) -> Flow {
+let line = line.trim_start_matches('/');
         let Some(rest) = line.strip_prefix("jei") else { return Flow::Continue };
         let rest = rest.trim();
         if let Some(text) = rest.strip_prefix("search") {
@@ -844,16 +881,6 @@ impl Hooks for Mod {
         }
         Flow::Cancel
     }
-
-    fn screen_closing(&self, _host: &dyn ClientHost, _event: &mut ScreenClosingEvent<'_>) {
-        with(|j| {
-            j.close();
-            j.dragging = None;
-            j.bar_rect = None;
-            j.checks.clear();
-        });
-    }
-}
 
 /// `/jei why <item>`: whether JEI knows the item, and the cards that make and use it by category. // jeiA
 fn why(j: &state::Jei, id: &str) -> Vec<String> {

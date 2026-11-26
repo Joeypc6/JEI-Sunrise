@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pinned to Sunrise Dev 2026-11-26 (ba1f24e). Bookmarks are a file in the game's `config/` folder (`Host::config_dir`). `/jei` commands run through client command executors. Give: in creative as before; out of creative, cheat mode asks the server with `/give`, which checks the player may.
 - Recipe cards: `RecipeDef::animated_dir` animates a sprite part as JEI's `IDrawableAnimated`: the side it starts from (`AnimStart`), inverted or not, and ticks per cycle. A furnace's flame burns down (`Top`, inverted) and an energy bar can drain. `animated` (left to right) is unchanged.
 
 ## 0.5.3 (2026-11-21)

@@ -17,8 +17,7 @@ pub(crate) fn load(jei: &mut Jei, host: &dyn Host) {
         return;
     }
     jei.bookmarks_loaded = true;
-    let Ok(path) = ConfigPath::new(FILE) else { return };
-    if let Ok(bytes) = host.config_files().read(&path) {
+    if let Ok(bytes) = std::fs::read(host.config_dir().join(FILE)) {
         jei.bookmarks = String::from_utf8_lossy(&bytes)
             .lines()
             .filter_map(|l| jei.ids.get(l.trim()).copied())
@@ -28,9 +27,8 @@ pub(crate) fn load(jei: &mut Jei, host: &dyn Host) {
 
 pub(crate) fn save(jei: &Jei, host: &dyn Host) {
     let text: String = jei.bookmarks.iter().map(|k| format!("{}\n", k.id(host).unwrap_or_default())).collect();
-    if let Ok(path) = ConfigPath::new(FILE)
-        && let Err(e) = host.config_files().write(&path, text.as_bytes())
-    {
+    let path = host.config_dir().join(FILE);
+    if let Err(e) = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, text.as_bytes())) {
         eprintln!("[jei] bookmarks not saved: {e:?}");
     }
 }

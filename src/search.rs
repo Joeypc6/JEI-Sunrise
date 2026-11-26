@@ -80,7 +80,7 @@ fn tag_items(host: &dyn Host, name: &str) -> Vec<ItemKey> {
     let tags = host.tags();
     let mut out = Vec::new();
     for c in candidates {
-        if let Some(key) = Identifier::parse(&c).ok().and_then(|id| tags.key(&id))
+        if let Some(key) = Identifier::parse(&c).ok().and_then(|id| tags.key(&id)).map(|k| k.typed::<ItemKey>())
             && let TagMembers::Members(items) = tags.items(key)
         {
             out.extend(items);
