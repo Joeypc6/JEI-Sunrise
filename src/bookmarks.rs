@@ -33,7 +33,23 @@ pub(crate) fn save(jei: &Jei, host: &dyn Host) {
 }
 
 /// The bar's place: left of the screen's window, from the top.
-pub(crate) fn rect(jei: &Jei, screen: [f32; 4]) -> Option<[f32; 4]> {
+/// As [`rect_at`], moved left past the screen's extra areas (a mod's side buttons left of its window). The bar's own
+/// area from last frame is among them and is skipped.
+pub(crate) fn rect(jei: &Jei, screen: [f32; 4], areas: &[[f32; 4]]) -> Option<[f32; 4]> {
+    let mut r = rect_at(jei, screen)?;
+    let own = jei.bar_rect;
+    for _ in 0..8 {
+        let Some(a) = areas.iter().filter(|a| Some(**a) != own).find(|a| crate::extra_areas::overlaps(r, **a)) else { break };
+        let x = (a[0] - r[2] - 2.0).floor();
+        if x < 2.0 {
+            break;
+        }
+        r[0] = x;
+    }
+    Some(r)
+}
+
+fn rect_at(jei: &Jei, screen: [f32; 4]) -> Option<[f32; 4]> {
     if jei.bookmarks.is_empty() || !jei.show_bar {
         return None;
     }

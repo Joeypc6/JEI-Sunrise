@@ -562,6 +562,14 @@ impl Hooks for Mod {
         let mut guide_open = false;
         mod_api::if_installed!(host, guideme, {
             guide_open = guideme::api::is_open();
+            // R/U over an item in a guide: JEI opens its recipes (uses) and the guide closes.
+            if let Some((id, uses)) = guideme::api::take_recipe_request() {
+                let shown = if uses { api::show_uses(host, &id) } else { api::show_recipes(host, &id) };
+                if shown {
+                    guideme::api::close();
+                    guide_open = false;
+                }
+            }
         });
         // The areas the item list keeps clear of, asked before JEI's state is locked: the game's answer includes
         // JEI's own `screen_exclusion_areas`, which locks it too.
@@ -586,7 +594,7 @@ impl Hooks for Mod {
             if j.menu.as_deref() != screen.menu {
                 j.menu = screen.menu.map(str::to_owned);
             }
-            j.bar_rect = if container && !guide_open { bookmarks::rect(j, screen.rect) } else { None };
+            j.bar_rect = if container && !guide_open { bookmarks::rect(j, screen.rect, &areas) } else { None };
             j.screen_rect = container.then_some(screen.rect);
             j.targets.clear();
             // JEI's own item list beside a container screen (`list`), around every extra area.
