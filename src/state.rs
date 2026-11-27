@@ -172,6 +172,8 @@ pub(crate) struct Jei {
     /// A press went to JEI's window: its release is JEI's too (the creative screen picks a tab on release, so a
     /// click that closed the window would otherwise open the tab under it).
     pub swallow_release: bool,
+    /// Ctrl+A selected the search text: the next typed character replaces it.
+    pub search_all: bool,
     /// When the display table was last asked for (millis).
     pub asked_displays: u64,
 }

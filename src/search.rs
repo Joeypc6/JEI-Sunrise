@@ -41,7 +41,11 @@ pub(crate) fn joined_name(tooltip: &str, extra: &str) -> String {
 /// term is the tag's (`tagged`).
 pub(crate) fn term_hits(term: &str, id: &str, name: &str, tip: &str, tagged: bool) -> bool {
     if let Some(m) = term.strip_prefix('@') {
-        id.split(':').next().unwrap_or("").contains(m)
+        // The mod id ("ae2"), its full name (the tooltip's last line, "Hostile Neural Networks") or that name's
+        // initials ("hnn").
+        let full = tip.lines().last().unwrap_or("").to_lowercase();
+        let initials: String = full.split_whitespace().filter_map(|w| w.chars().next()).collect();
+        id.split(':').next().unwrap_or("").contains(m) || (!full.is_empty() && (full.contains(m) || initials.starts_with(m)))
     } else if term.starts_with('#') {
         tagged
     } else if let Some(s) = term.strip_prefix('$') {

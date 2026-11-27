@@ -599,6 +599,12 @@ impl Hooks for Mod {
             j.targets.clear();
             // JEI's own item list beside a container screen (`list`), around every extra area.
             // On the creative inventory too, as JEI's list is (beside its tabs, which the areas keep clear).
+            // With the recipe window open, the screen under it (the creative tabs above it too) is dimmed as
+            // inactive: Java JEI's recipes are a screen of their own, so nothing of the inventory shows.
+            if container && j.window.is_some() {
+                let [sx, sy, sw, sh] = screen.rect;
+                event.draw.fill([sx - 4.0, sy - 36.0, sw + 8.0, sh + 72.0], 0xE010_1010);
+            }
             if container && !guide_open {
                 list::draw(j, &mut *event.draw, screen, &areas, screen.mouse);
             } else {
@@ -725,10 +731,52 @@ impl Hooks for Mod {
         // Ctrl+V into the search box: the clipboard, read before JEI's state is locked.
         let paste = if event.key == "key.keyboard.v" && host.modifiers().control() { host.clipboard_text() } else { None };
         with(|j| {
+            let ctrl = host.modifiers().control();
             if let Some(text) = paste.filter(|_| j.search_focus) {
-                let mut s = j.search.clone();
+                // Pasting over a Ctrl+A selection replaces it.
+                let mut s = if std::mem::take(&mut j.search_all) { String::new() } else { j.search.clone() };
                 s.extend(text.chars().filter(|c| !c.is_control()));
                 j.set_search(s.chars().take(128).collect());
+                return Flow::Cancel;
+            }
+            if ctrl && j.search_focus {
+                match event.key {
+                    // Ctrl+A selects the whole text: the next key replaces it.
+                    "key.keyboard.a" => {
+                        j.search_all = !j.search.is_empty();
+                        return Flow::Cancel;
+                    }
+                    // Ctrl+C copies the search text, Ctrl+X cuts it (the box has one selection: all of it).
+                    "key.keyboard.c" | "key.keyboard.x" => {
+                        if !j.search.is_empty() {
+                            host.set_clipboard_text(&j.search);
+                            if event.key == "key.keyboard.x" {
+                                j.search_all = false;
+                                j.set_search(String::new());
+                            }
+                        }
+                        return Flow::Cancel;
+                    }
+                    _ => {}
+                }
+            }
+            // Ctrl+C over an item (the list, a recipe slot, a bookmark): its name to the clipboard.
+            if ctrl && !j.search_focus && event.key == "key.keyboard.c" {
+                let item = match j.target_at(at) {
+                    Some(state::Target::Stack(k)) | Some(state::Target::Sub(k, _)) => Some(k),
+                    Some(state::Target::Bookmark(i)) => j.bookmarks.get(i).copied(),
+                    _ => None,
+                };
+                if let Some(k) = item {
+                    let name = j.items.iter().position(|(e, _)| *e == k).and_then(|i| j.names.get(i)).and_then(|(n, _)| n.lines().last().map(str::to_owned));
+                    let name = name.unwrap_or_else(|| k.id(host).unwrap_or_default().to_string());
+                    host.set_clipboard_text(&name);
+                    return Flow::Cancel;
+                }
+            }
+            // A Ctrl+A selection: Backspace clears it all; anything else drops the selection first.
+            if j.search_focus && std::mem::take(&mut j.search_all) && event.key == "key.keyboard.backspace" {
+                j.set_search(String::new());
                 return Flow::Cancel;
             }
             // The list's search box has the keyboard while it has focus.

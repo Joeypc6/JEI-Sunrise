@@ -43,7 +43,9 @@ pub(crate) fn layout(screen: [f32; 4], gui: [f32; 2], areas: &[[f32; 4]]) -> Opt
     let grid_w = columns as f32 * CELL;
     let x = (left + (width - grid_w) / 2.0).floor();
     let grid = Grid { origin: [x, top], columns, rows, cell: CELL };
-    let cells = grid.open_cells(areas);
+    // Areas grown by 2 pixels: a panel's shadow or border (the effects panel's) never touches an item.
+    let padded: Vec<[f32; 4]> = areas.iter().map(|a| [a[0] - 2.0, a[1] - 2.0, a[2] + 4.0, a[3] + 4.0]).collect();
+    let cells = grid.open_cells(&padded);
     // The page row keeps clear of the areas too: "<" moves right past any that covers it.
     let mut prev_x = x;
     while let Some(a) = areas.iter().find(|&&a| crate::extra_areas::overlaps([prev_x, MARGIN, 13.0, 13.0], a)) {
@@ -118,7 +120,11 @@ pub(crate) fn draw(jei: &mut Jei, draw: &mut dyn DrawContext, screen: &ScreenVie
     while !text.is_empty() && draw.text_width(&text) > s[2] - 10.0 {
         text.remove(0);
     }
-    if jei.search_focus && (jei.millis / 300) % 2 == 0 {
+    // A Ctrl+A selection: highlighted as vanilla's edit boxes do.
+    if jei.search_all && jei.search_focus {
+        let tw = draw.text_width(&text);
+        draw.fill([s[0] + 3.0, s[1] + 5.0, tw + 2.0, 10.0], 0xFF00_00FF);
+    } else if jei.search_focus && (jei.millis / 300) % 2 == 0 {
         text.push('_');
     }
     draw.text(&text, [s[0] + 4.0, s[1] + 6.0], 0xFFE0_E0E0, true);
@@ -208,7 +214,7 @@ pub(crate) fn typed(jei: &mut Jei, ch: char) -> bool {
         return false;
     }
     if !ch.is_control() && jei.search.chars().count() < 128 {
-        let mut s = jei.search.clone();
+        let mut s = if std::mem::take(&mut jei.search_all) { String::new() } else { jei.search.clone() };
         s.push(ch);
         jei.set_search(s);
     }

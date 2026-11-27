@@ -558,7 +558,12 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
     }
     for ct in &card.cycle_texts {
         if let Some((t, colour, shadow)) = ct.current(jei.millis) {
-            let text = text_of(host, t);
+            // A bare translation key ("hostilenetworks.tier.superior") is translated too.
+            let text = if !t.starts_with(['\u{1}', '\u{2}']) && !t.contains(char::is_whitespace) {
+                host.translate(t).unwrap_or_else(|| t.clone())
+            } else {
+                text_of(host, t)
+            };
             let tw = draw.text_width(&text);
             let dx = match ct.align {
                 crate::api::Align::Left => 0.0,
@@ -657,9 +662,8 @@ pub(crate) fn tooltip(jei: &Jei, host: &dyn ClientHost, draw: &mut dyn DrawConte
                     lines.push(t);
                 }
             }
-            let id = item.id(host).unwrap_or_default();
-            let ns = id.split(':').next().unwrap_or("minecraft");
-            lines.push(Text::literal(format!("§9§o{}", mod_name(host, ns))));
+            // The game's tooltip already ends in the mod's name: JEI adds none of its own (it showed twice).
+            let _ = item;
             // jeiA: a slot with alternatives says how to step through them, and which one this is.
             if let Some(sa) = jei.slots_at.iter().rev().find(|s| inside(s.rect, mouse)).filter(|s| s.count > 1) {
                 let hint = tr(host, "jei.tooltip.cycle", "Scroll for the others");

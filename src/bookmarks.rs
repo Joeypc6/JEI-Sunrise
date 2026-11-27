@@ -58,8 +58,9 @@ fn rect_at(jei: &Jei, screen: [f32; 4]) -> Option<[f32; 4]> {
     let cols = n.min(COLUMNS);
     let rows = n.div_ceil(COLUMNS).min(ROWS);
     let w = cols as f32 * 18.0;
-    // Left of the window when there is room, else at the screen's edge.
-    let x = (screen[0] - w - 6.0).max(2.0);
+    // Anchored at the screen's left edge, filling to the right (the user's choice, 2026-11-27).
+    let _ = screen;
+    let x = 2.0;
     Some([x, 4.0, w, rows as f32 * 18.0])
 }
 
