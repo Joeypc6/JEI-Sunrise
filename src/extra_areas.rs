@@ -92,6 +92,23 @@ pub(crate) fn areas(host: &dyn ClientHost, screen: &ScreenView<'_>) -> Vec<[f32;
     out
 }
 
+/// As [`areas`], each with where it came from, for `/jei areas`: "game" (the game's own regions and every mod's
+/// `screen_exclusion_areas` hook, which the game answers together), "jei:<menu>" for a per-menu handler, and
+/// "jei:<owner>" for a global one.
+pub(crate) fn areas_labelled(host: &dyn ClientHost, screen: &ScreenView<'_>) -> Vec<([f32; 4], String)> {
+    let (by_menu, global): (Vec<(String, ExtraAreasFn)>, Vec<(String, ExtraAreasFn)>) = {
+        let h = HANDLERS.lock().unwrap_or_else(|e| e.into_inner());
+        let by_menu = screen.menu.map(|menu| h.by_menu.iter().filter(|(m, _)| m == menu).cloned().collect()).unwrap_or_default();
+        (by_menu, h.global.clone())
+    };
+    let mut out: Vec<([f32; 4], String)> = host.screen_exclusion().into_iter().map(|a| (a, "game".to_owned())).collect();
+    for (who, f) in by_menu.into_iter().chain(global) {
+        out.extend(f(host, screen).into_iter().map(|a| (a, format!("jei:{who}"))));
+    }
+    out.retain(|(a, _)| a.iter().all(|v| v.is_finite()) && a[2] > 0.0 && a[3] > 0.0);
+    out
+}
+
 /// Whether two `[x, y, width, height]` rectangles share any area (touching edges do not count).
 pub fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]

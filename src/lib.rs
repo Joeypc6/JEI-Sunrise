@@ -617,12 +617,24 @@ impl Hooks for Mod {
         // `/jei areas`: outline every area the item list keeps clear of on this screen, for mod authors checking
         // what they register (`extra_areas`).
         if SHOW_AREAS.load(std::sync::atomic::Ordering::Relaxed) {
-            for [x, y, w, h] in extra_areas::areas(host, screen) {
+            let labelled = extra_areas::areas_labelled(host, screen);
+            for ([x, y, w, h], who) in &labelled {
+                let (x, y, w, h) = (*x, *y, *w, *h);
                 let draw = &mut *event.draw;
                 draw.fill([x, y, w, 1.0], 0xFFFF_4040);
                 draw.fill([x, y + h - 1.0, w, 1.0], 0xFFFF_4040);
                 draw.fill([x, y, 1.0, h], 0xFFFF_4040);
                 draw.fill([x + w - 1.0, y, 1.0, h], 0xFFFF_4040);
+                // Where it came from, so a stale or wrong area names its source.
+                draw.text(who, [x + 2.0, y + 2.0], 0xFFFF_8080, true);
+            }
+            // The same once per change in the game log, for reports.
+            let line = labelled.iter().map(|(a, who)| format!("{who} [{:.0},{:.0},{:.0},{:.0}]", a[0], a[1], a[2], a[3])).collect::<Vec<_>>().join("; ");
+            static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if *last != line {
+                eprintln!("[jei] areas on {} ({}): {line}", screen.id, screen.menu.unwrap_or("-"));
+                *last = line;
             }
         }
     }
