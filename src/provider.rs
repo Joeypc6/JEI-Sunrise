@@ -213,6 +213,26 @@ fn card(cx: &Ctx<'_>, index: usize, cat: &Value, id: &str, r: &Value) -> Option<
             c.background = Some((sprite.to_owned(), uv, tex));
         }
     }
+    // `animations`: sprite parts animated as JEI's IDrawableAnimated (`RecipeDef::animated_dir`):
+    // {"sprite", "uv": [u, v, w, h], "x", "y", "ticks", "start": "top|bottom|left|right", "inverted"}.
+    for a in cat["animations"].as_array().into_iter().flatten() {
+        let uv: Vec<f32> = a["uv"].as_array().into_iter().flatten().filter_map(Value::as_f64).map(|n| n as f32).collect();
+        let (Some(sprite), true) = (a["sprite"].as_str(), uv.len() == 4) else { continue };
+        let start = match a["start"].as_str().unwrap_or("left") {
+            "top" => crate::api::AnimStart::Top,
+            "bottom" => crate::api::AnimStart::Bottom,
+            "right" => crate::api::AnimStart::Right,
+            _ => crate::api::AnimStart::Left,
+        };
+        c.animations.push(crate::api::Animation {
+            sprite: sprite.to_owned(),
+            uv: [uv[0], uv[1], uv[2], uv[3]],
+            at: [f(a, "x", 0.0), f(a, "y", 0.0)],
+            ticks_per_cycle: a["ticks"].as_u64().unwrap_or(200).max(1) as u32,
+            start,
+            inverted: a["inverted"].as_bool().unwrap_or(false),
+        });
+    }
     let mut any = false;
     for s in cat["slots"].as_array().into_iter().flatten() {
         let path = s["path"].as_str().unwrap_or("");

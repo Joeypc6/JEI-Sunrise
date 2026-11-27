@@ -256,6 +256,14 @@ fn card_height(card: &Card, draw: &dyn DrawContext, host: &dyn ClientHost) -> f3
         let lines: usize = info.iter().map(|t| wrap(draw, &text_of(host, t), card.size[0]).len()).sum();
         h = 24.0 + lines as f32 * 10.0;
     }
+    // Wrapped lines (`"wrap"`): the card grows to the last one's bottom.
+    for (p, t, _) in &card.texts {
+        if let Some(rest) = t.strip_prefix(['\u{4}', '\u{5}']) {
+            let width = if t.starts_with('\u{5}') { card.size[0] } else { card.size[0] - p[0] };
+            let n = wrap(draw, &text_of(host, rest), width).len();
+            h = h.max(p[1] + 10.0 * n as f32);
+        }
+    }
     h
 }
 
