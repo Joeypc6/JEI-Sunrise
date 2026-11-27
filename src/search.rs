@@ -74,10 +74,15 @@ fn terms(query: &str) -> Vec<String> {
     out
 }
 
+/// The items of every tag whose name contains `name`, as Java JEI matches `#` terms: `#ingot` finds `c:ingots` and
+/// `c:ingots/iron`, `#ore` the ore tags.
 fn tag_items(host: &dyn Host, name: &str) -> Vec<ItemKey> {
-    let candidates =
-        if name.contains(':') { vec![name.to_owned()] } else { vec![format!("minecraft:{name}"), format!("c:{name}")] };
     let tags = host.tags();
+    let candidates: Vec<String> = match tags.item_tag_names() {
+        Some(names) => names.iter().map(|n| n.to_string()).filter(|n| n.contains(name)).collect(),
+        None if name.contains(':') => vec![name.to_owned()],
+        None => vec![format!("minecraft:{name}"), format!("c:{name}")],
+    };
     let mut out = Vec::new();
     for c in candidates {
         if let Some(key) = Identifier::parse(&c).ok().and_then(|id| tags.key(&id)).map(|k| k.typed::<ItemKey>())

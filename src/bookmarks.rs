@@ -5,7 +5,6 @@
 
 use crate::state::{Jei, Target, inside};
 use crate::view::Focus;
-use crate::window::slot_frame;
 use mod_api::*;
 
 const FILE: &str = "jei/bookmarks.txt";
@@ -39,8 +38,9 @@ pub(crate) fn rect(jei: &Jei, screen: [f32; 4]) -> Option<[f32; 4]> {
         return None;
     }
     let n = jei.bookmarks.len().min(ROWS * COLUMNS);
-    let cols = n.div_ceil(ROWS).min(COLUMNS);
-    let rows = n.min(ROWS);
+    // Filled row by row, left to right.
+    let cols = n.min(COLUMNS);
+    let rows = n.div_ceil(COLUMNS).min(ROWS);
     let w = cols as f32 * 18.0;
     // Left of the window when there is room, else at the screen's edge.
     let x = (screen[0] - w - 6.0).max(2.0);
@@ -50,8 +50,8 @@ pub(crate) fn rect(jei: &Jei, screen: [f32; 4]) -> Option<[f32; 4]> {
 pub(crate) fn draw(jei: &mut Jei, _host: &dyn ClientHost, draw: &mut dyn DrawContext, mouse: [f32; 2]) {
     let Some(r) = jei.bar_rect else { return };
     for (i, item) in jei.bookmarks.iter().take(ROWS * COLUMNS).enumerate() {
-        let at = [r[0] + (i / ROWS) as f32 * 18.0, r[1] + (i % ROWS) as f32 * 18.0];
-        slot_frame(draw, at);
+        // Bare items, no slot frame (as JEI's bookmark list).
+        let at = [r[0] + (i % COLUMNS) as f32 * 18.0, r[1] + (i / COLUMNS) as f32 * 18.0];
         if jei.dragging == Some(i) {
             continue;
         }

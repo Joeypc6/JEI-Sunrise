@@ -648,6 +648,7 @@ impl Hooks for Mod {
                     }
                 }
                 window::click(j, at, event.button, shift);
+                j.swallow_release = true;
                 return Flow::Cancel;
             }
             if bookmarks::press(j, at, event.button, shift) { Flow::Cancel } else { Flow::Continue }
@@ -661,6 +662,9 @@ impl Hooks for Mod {
         let at = event.screen.mouse;
         with(|j| {
             if bookmarks::release(j, at) {
+                return Flow::Cancel;
+            }
+            if std::mem::take(&mut j.swallow_release) {
                 return Flow::Cancel;
             }
             // A release over the item panel goes to it, as its press did.
@@ -698,7 +702,15 @@ impl Hooks for Mod {
         }
         let act = key_act(host, event.key);
         let at = event.screen.mouse;
+        // Ctrl+V into the search box: the clipboard, read before JEI's state is locked.
+        let paste = if event.key == "key.keyboard.v" && host.modifiers().control() { host.clipboard_text() } else { None };
         with(|j| {
+            if let Some(text) = paste.filter(|_| j.search_focus) {
+                let mut s = j.search.clone();
+                s.extend(text.chars().filter(|c| !c.is_control()));
+                j.set_search(s.chars().take(128).collect());
+                return Flow::Cancel;
+            }
             // The list's search box has the keyboard while it has focus.
             if list::key(j, event.key) {
                 return Flow::Cancel;

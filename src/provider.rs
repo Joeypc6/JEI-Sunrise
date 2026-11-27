@@ -341,6 +341,7 @@ pub(crate) fn add_api(cx: &Ctx<'_>, categories: &mut Vec<Category>, cards: &mut 
             c.icons = def.icons.iter().filter_map(|(id, at)| cx.key(id).map(|k| (k, *at))).collect();
             c.animated = def.animated;
             c.animations = def.animations;
+            c.cycle_texts = def.cycle_texts;
             c.frameless = def.frameless;
             c.sprites_under = def.sprites_under;
             c.centered = def.centered.into_iter().map(|(at, t, colour)| (at, format!("\u{2}{t}\u{3}"), colour)).collect();

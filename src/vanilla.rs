@@ -219,6 +219,13 @@ fn card(cx: &Ctx<'_>, index: usize, category: &str, r: &Recipe) -> Option<Card> 
             c.slot([61.0, 19.0], Role::Output, result);
             c.arrow = Some([24.0, 18.0]);
             let ticks = r.cooking_time.unwrap_or(200);
+            // JEI's furnace card: the arrow fills from the left over the cooking time, the flame burns down from
+            // the top over 300 ticks (the vanilla furnace's own sprites).
+            use crate::api::{AnimStart, Animation};
+            c.animations.push(Animation { sprite: "container/furnace/burn_progress".into(), uv: [0.0, 0.0, 24.0, 16.0], at: [24.0, 18.0], ticks_per_cycle: ticks.max(1) as u32, start: AnimStart::Left, inverted: false });
+            if !campfire {
+                c.animations.push(Animation { sprite: "container/furnace/lit_progress".into(), uv: [0.0, 0.0, 14.0, 14.0], at: [2.0, 20.0], ticks_per_cycle: 300, start: AnimStart::Top, inverted: true });
+            }
             let xp = r.experience.unwrap_or(0.0);
             // JEI writes the experience over the arrow and the time under it.
             if xp > 0.0 {

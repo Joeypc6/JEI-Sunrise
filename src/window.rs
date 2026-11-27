@@ -556,6 +556,18 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
             draw.sprite(&a.sprite, uv, [x + a.at[0] + off[0], y + a.at[1] + off[1], uv[2], uv[3]], None);
         }
     }
+    for ct in &card.cycle_texts {
+        if let Some((t, colour, shadow)) = ct.current(jei.millis) {
+            let text = text_of(host, t);
+            let tw = draw.text_width(&text);
+            let dx = match ct.align {
+                crate::api::Align::Left => 0.0,
+                crate::api::Align::Center => (tw / 2.0).floor(),
+                crate::api::Align::Right => tw,
+            };
+            draw.text(&text, [x + ct.at[0] - dx, y + ct.at[1]], *colour, *shadow);
+        }
+    }
     for (p, t, colour) in &card.centered {
         let text = text_of(host, t);
         let tw = draw.text_width(&text);
@@ -568,7 +580,12 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
         recipe_arrow(draw, [x + a[0] + 1.0, y + a[1]]);
     }
     if card.shapeless {
-        shapeless_icon(draw, [x + card.size[0] - 6.0, y - PAD + 2.0]);
+        let ix = x + card.size[0] - 6.0;
+        shapeless_icon(draw, [ix, y - PAD + 2.0]);
+        // The word beside the icon, so it reads without a hover.
+        let word = "Shapeless";
+        let tw = draw.text_width(word);
+        draw.text(word, [ix - tw - 2.0, y - PAD + 1.0], 0xFF80_8080, false);
     }
     let mut info_y = y + 24.0;
     for (p, t, colour) in &card.texts {

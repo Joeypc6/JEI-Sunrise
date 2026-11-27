@@ -67,6 +67,8 @@ pub(crate) struct Card {
     pub animated: Vec<(String, [f32; 4], [f32; 2], u32)>,
     /// Sprite parts animated as JEI's `IDrawableAnimated` (`RecipeDef::animated_dir`).
     pub animations: Vec<crate::api::Animation>,
+    /// Lines that step through texts (`RecipeDef::cycle_text`).
+    pub cycle_texts: Vec<crate::api::CycleText>,
     /// Lines centred on their x (`RecipeDef::text_centered`).
     pub centered: Vec<([f32; 2], String, u32)>,
     /// No slot frames (`RecipeDef::frameless`).
@@ -117,6 +119,7 @@ impl Card {
             sprites: Vec::new(),
             icons: Vec::new(),
             animated: Vec::new(),
+            cycle_texts: Vec::new(),
             animations: Vec::new(),
             centered: Vec::new(),
             frameless: false,

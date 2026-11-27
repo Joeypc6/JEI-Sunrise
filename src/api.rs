@@ -86,6 +86,37 @@ pub struct RecipeDef {
     pub frameless: bool,
     /// GUI sprite parts drawn under the slots, over the background: as `sprites`.
     pub sprites_under: Vec<(String, [f32; 4], [f32; 2])>,
+    /// Lines that step through texts over time (`RecipeDef::cycle_text`).
+    pub cycle_texts: Vec<CycleText>,
+}
+
+/// Where a cycling line's x is: its left edge, centre or right edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+/// A line that shows `texts` one after another, `period_ms` each, all cards in step (`RecipeDef::cycle_text`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CycleText {
+    pub at: [f32; 2],
+    pub align: Align,
+    pub period_ms: u32,
+    /// (text, ARGB colour, shadow).
+    pub texts: Vec<(String, u32, bool)>,
+}
+
+impl CycleText {
+    /// The entry shown at `millis` (the same for every card: one shared clock).
+    pub fn current(&self, millis: u64) -> Option<&(String, u32, bool)> {
+        if self.texts.is_empty() {
+            return None;
+        }
+        let step = (millis / self.period_ms.max(1) as u64) as usize;
+        self.texts.get(step % self.texts.len())
+    }
 }
 
 /// The side an animated sprite part starts from (JEI's `IDrawableAnimated.StartDirection`).
@@ -161,6 +192,16 @@ mod animation_tests {
     }
 
     #[test]
+    fn a_cycling_line_steps_every_period_and_wraps() {
+        let d = RecipeDef::new("x", [10.0, 10.0]).cycle_text(33.0, 30.0, Align::Center, 2500, &[("a", 1, false), ("b", 2, true)]);
+        let ct = &d.cycle_texts[0];
+        assert_eq!(ct.current(0).map(|t| t.0.as_str()), Some("a"));
+        assert_eq!(ct.current(2499).map(|t| t.0.as_str()), Some("a"));
+        assert_eq!(ct.current(2500).map(|t| t.0.as_str()), Some("b"));
+        assert_eq!(ct.current(5000).map(|t| t.0.as_str()), Some("a"));
+    }
+
+    #[test]
     fn a_flame_burns_down_from_the_top() {
         // JEI's furnace flame: (TOP, inverted): full at the cycle's start, gone at its end.
         let a = anim(AnimStart::Top, true);
@@ -193,7 +234,7 @@ mod animation_tests {
 
 impl RecipeDef {
     pub fn new(id: &str, size: [f32; 2]) -> Self {
-        Self { id: id.to_owned(), size, slots: Vec::new(), fluids: Vec::new(), texts: Vec::new(), arrow: None, shapeless: false, background: None, hovers: Vec::new(), sprites: Vec::new(), bare_fluids: Vec::new(), icons: Vec::new(), animated: Vec::new(), animations: Vec::new(), centered: Vec::new(), frameless: false, sprites_under: Vec::new() }
+        Self { id: id.to_owned(), size, slots: Vec::new(), fluids: Vec::new(), texts: Vec::new(), arrow: None, shapeless: false, background: None, hovers: Vec::new(), sprites: Vec::new(), bare_fluids: Vec::new(), icons: Vec::new(), animated: Vec::new(), animations: Vec::new(), centered: Vec::new(), frameless: false, sprites_under: Vec::new(), cycle_texts: Vec::new() }
     }
     fn slot(mut self, x: f32, y: f32, role: SlotRole, items: &[(&str, u32)]) -> Self {
         self.slots.push(SlotDef { x, y, role, items: items.iter().map(|(i, n)| ((*i).to_owned(), *n)).collect(), chance: None });
@@ -282,6 +323,15 @@ impl RecipeDef {
     /// animation starts from, and `inverted` to run it the other way. A furnace's flame that burns
     /// down is `(AnimStart::Top, true)`; an arrow that fills from the left is `(AnimStart::Left, false)`.
     #[allow(clippy::too_many_arguments)]
+    /// A line at (x, y) that steps through `texts` ((text, ARGB, shadow)), `period_ms` each, every card in step:
+    /// HNN's Simulation Chamber cycling its tiers (Java's `SimChamberCategory.draw`). `align` says whether x is
+    /// the line's left edge, centre or right edge.
+    pub fn cycle_text(mut self, x: f32, y: f32, align: Align, period_ms: u32, texts: &[(&str, u32, bool)]) -> Self {
+        let texts = texts.iter().map(|(t, c, s)| ((*t).to_owned(), *c, *s)).collect();
+        self.cycle_texts.push(CycleText { at: [x, y], align, period_ms: period_ms.max(1), texts });
+        self
+    }
+
     pub fn animated_dir(mut self, sprite: &str, uv: [f32; 4], x: f32, y: f32, ticks_per_cycle: u32, start: AnimStart, inverted: bool) -> Self {
         self.animations.push(Animation { sprite: sprite.to_owned(), uv, at: [x, y], ticks_per_cycle: ticks_per_cycle.max(1), start, inverted });
         self
@@ -815,6 +865,26 @@ pub fn add_info(items: &[&str], lines: &[&str]) {
 /// Opens the recipe window on an item's recipes (or its uses) on the next frame, as R (U) does.
 pub fn show(item: &str, uses: bool) {
     show_stack(item, "", uses);
+}
+
+/// R from another mod's screen or overlay (GuideME's item slots): opens JEI's recipe window on `item`'s recipes over
+/// the open screen on the next frame; Back and Esc return to that screen. False when `item` is no item id (JEI then
+/// does nothing); an item with no recipes says so in chat, as R does.
+pub fn show_recipes(_host: &dyn ClientHost, item: &str) -> bool {
+    let ok = item.contains(':') && !item.trim().is_empty();
+    if ok {
+        show(item, false);
+    }
+    ok
+}
+
+/// U from another mod's screen or overlay: as [`show_recipes`], for `item`'s uses.
+pub fn show_uses(_host: &dyn ClientHost, item: &str) -> bool {
+    let ok = item.contains(':') && !item.trim().is_empty();
+    if ok {
+        show(item, true);
+    }
+    ok
 }
 
 /// An argument of [`RecipeDef::text_tr`] (or a JSON text's `tr_args`) that is itself translated on the client.

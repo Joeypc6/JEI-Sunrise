@@ -169,6 +169,9 @@ pub(crate) struct Jei {
     /// The time base for cycling a slot's stacks.
     pub millis: u64,
     pub creative: bool,
+    /// A press went to JEI's window: its release is JEI's too (the creative screen picks a tab on release, so a
+    /// click that closed the window would otherwise open the tab under it).
+    pub swallow_release: bool,
     /// When the display table was last asked for (millis).
     pub asked_displays: u64,
 }
