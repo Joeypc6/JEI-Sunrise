@@ -264,6 +264,14 @@ impl RecipeDef {
         self.texts.push(([x, y], text.to_owned(), 0xFF40_4040));
         self
     }
+    /// A line (a translation key or a literal) wrapped at the card's width from x, lines 10 px apart, and centred
+    /// on the card when `centered` (Java's `Label.maxWidth`). Never cut with "…". JSON: `"wrap": true`,
+    /// `"center": true` on a `texts` entry.
+    pub fn text_wrapped(mut self, x: f32, y: f32, text: &str, colour: u32, centered: bool) -> Self {
+        let mark = if centered { '\u{5}' } else { '\u{4}' };
+        self.texts.push(([x, y], format!("{mark}{text}"), colour));
+        self
+    }
     /// A line from a translation key with `%s` per argument; an argument written with [`tr_arg`] is translated
     /// too (`text_tr(x, y, "%s %s", &[&tr_arg("enchantment.minecraft.sharpness"), &tr_arg("enchantment.level.2")])`
     /// shows "Sharpness II"). A key with no translation is used as written.

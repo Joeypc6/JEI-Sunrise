@@ -272,7 +272,14 @@ fn card(cx: &Ctx<'_>, index: usize, cat: &Value, id: &str, r: &Value) -> Option<
             continue;
         }
         let colour = t["color"].as_u64().map(|c| c as u32).unwrap_or(0xFF40_4040);
-        let text = format!("\u{2}{}\u{3}{}", t["text"].as_str().unwrap_or(""), args.join("\u{3}"));
+        // `"wrap": true` wraps the line at the card's width (from its x), lines 10 px apart; `"center": true` with it
+        // centres each line on the card (Java's Label.maxWidth). A wrapped line is never cut with "…".
+        let mark = match (t["wrap"].as_bool().unwrap_or(false), t["center"].as_bool().unwrap_or(false)) {
+            (true, true) => "\u{5}",
+            (true, false) => "\u{4}",
+            _ => "",
+        };
+        let text = format!("{mark}\u{2}{}\u{3}{}", t["text"].as_str().unwrap_or(""), args.join("\u{3}"));
         c.texts.push(([f(t, "x", 0.0), f(t, "y", 0.0)], text, colour));
     }
     any.then_some(c)
@@ -346,7 +353,12 @@ pub(crate) fn add_api(cx: &Ctx<'_>, categories: &mut Vec<Category>, cards: &mut 
             c.sprites_under = def.sprites_under;
             c.centered = def.centered.into_iter().map(|(at, t, colour)| (at, format!("\u{2}{t}\u{3}"), colour)).collect();
             for (at, text, colour) in def.texts {
-                c.texts.push((at, format!("\u{2}{text}\u{3}"), colour));
+                // A wrap mark (`RecipeDef::text_wrapped`) stays in front of the translation's.
+                let (mark, rest) = match text.strip_prefix(['\u{4}', '\u{5}']) {
+                    Some(rest) => (&text[..text.len() - rest.len()], rest),
+                    None => ("", text.as_str()),
+                };
+                c.texts.push((at, format!("{mark}\u{2}{rest}\u{3}"), colour));
             }
             c.hovers = def.hovers;
             c.sprites = def.sprites;

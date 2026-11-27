@@ -594,6 +594,17 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
     }
     let mut info_y = y + 24.0;
     for (p, t, colour) in &card.texts {
+        // A wrapped line (`"wrap"` / `RecipeDef::text_wrapped`): split at the card's width, optionally centred.
+        if let Some(rest) = t.strip_prefix(['\u{4}', '\u{5}']) {
+            let centered = t.starts_with('\u{5}');
+            let text = text_of(host, rest);
+            let width = if centered { card.size[0] } else { card.size[0] - p[0] };
+            for (i, line) in wrap(draw, &text, width).into_iter().enumerate() {
+                let lx = if centered { x + ((card.size[0] - draw.text_width(&line)) / 2.0).floor() } else { x + p[0] };
+                draw.text(&line, [lx, y + p[1] + 10.0 * i as f32], *colour, false);
+            }
+            continue;
+        }
         let text = text_of(host, t);
         if t.starts_with('\u{1}') {
             for line in wrap(draw, &text, card.size[0]) {
