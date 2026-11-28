@@ -176,6 +176,21 @@ pub(crate) struct Jei {
     pub search_all: bool,
     /// When the display table was last asked for (millis).
     pub asked_displays: u64,
+    /// When `ensure_index` last ran its full check (millis), and the cheap key it saw then: the full check (every
+    /// recipe type's list, the creative tabs) cost ~15-45 ms a frame, so it runs at most once a second unless the
+    /// cheap key changes.
+    pub index_checked: u64,
+    pub index_quick: Option<(u64, u64, u64)>,
+    /// The creative tabs the index was last built from: (category tabs, their display items).
+    pub tabs_key: Option<(usize, usize)>,
+    /// A press on a list item, waiting for its release (`list::release`): (the item, button, Shift).
+    pub list_press: Option<(Target, i32, bool)>,
+    /// A container screen wanted the list before the server's recipes arrived: the index is made anyway.
+    pub wants_index: bool,
+    /// The screen's extra areas this frame, asked once before the screen (`screen_render_pre`).
+    pub frame_areas: Vec<[f32; 4]>,
+    /// GuideME's guide was open last frame (the list, drawn before the screen, stays off it).
+    pub guide_open: bool,
 }
 
 static JEI: Mutex<Option<Jei>> = Mutex::new(None);

@@ -19,6 +19,39 @@ pub mod extra_areas;
 
 /// `/jei areas` is on: screens outline their extra areas.
 static SHOW_AREAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Bumped by the game's change signals the index depends on besides recipes (a creative catalog built, tags reloaded):
+/// `ensure_index` looks again only when this, a version or `recipes_received` moved.
+static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// JEI's own time per frame, for `/jei perf`: its frame hook and its screen draw hooks, summed.
+mod perf {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    static NANOS: AtomicU64 = AtomicU64::new(0);
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    static WORST: AtomicU64 = AtomicU64::new(0);
+    /// Adds the time from its start to its drop; `frame` counts a frame (the per-frame hook).
+    pub(crate) struct Timer(std::time::Instant, bool);
+    impl Timer {
+        pub(crate) fn start(frame: bool) -> Self {
+            Timer(std::time::Instant::now(), frame)
+        }
+    }
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            let n = self.0.elapsed().as_nanos() as u64;
+            NANOS.fetch_add(n, Relaxed);
+            WORST.fetch_max(n, Relaxed);
+            if self.1 {
+                FRAMES.fetch_add(1, Relaxed);
+            }
+        }
+    }
+    /// (frames, total ns, worst single hook ns) since the last call, then reset.
+    pub(crate) fn take() -> (u64, u64, u64) {
+        (FRAMES.swap(0, Relaxed), NANOS.swap(0, Relaxed), WORST.swap(0, Relaxed))
+    }
+}
 mod sources;
 mod bookmarks;
 mod list;
@@ -207,31 +240,51 @@ fn shows_something(card: &view::Card) -> bool {
 }
 
 /// Makes the index again when the providers' files or the server's recipes changed.
-fn ensure_index(host: &mut dyn ClientHost) {
+fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
     let version = provider::VERSION.load(std::sync::atomic::Ordering::SeqCst)
         + (api::with(|r| r.version) << 32)
         + (sources::client::VERSION.load(std::sync::atomic::Ordering::SeqCst) << 48);
-    // The recipes can reach the client after the first frames of a world, and `recipes_received` does not always
-    // follow: the index is also rebuilt when the number of recipes the client lists changes.
-    // jeiA: the providers' recipe types count too (AE2's `ae2:inscriber`): a mod's recipes that reach the client
-    // after the first index (the server sending the type) used to leave its cards out until the next reload.
-    let mut kinds: Vec<String> =
-        vanilla::CATEGORIES.iter().flat_map(|(_, _, _, kinds)| kinds.iter()).map(|k| (*k).to_owned()).collect();
-    for k in provider::recipe_types() {
-        if !kinds.contains(&k) {
-            kinds.push(k);
+    // As Java JEI (`JeiStarter` once the server's recipes and tags are in): the index is made once the server's
+    // recipes arrived (`recipes_received`), or when a container screen first needs the list without them, and made
+    // again only on a change signal: a provider/API/sources version, `recipes_received` (join, `/reload`), `CHANGES`
+    // (a creative catalog built, tags reloaded). No timers, and nothing on the frame path reads the recipes: an
+    // idle frame is a few atomic loads and locks. (Counting every type's recipes on each check cost 40-110 ms on
+    // Dev ba1f24e with ten mods; run every frame before 0.5.7, it took the game to 16 FPS.)
+    let quick = (version, with(|j| j.received), CHANGES.load(std::sync::atomic::Ordering::Relaxed));
+    let skip = with(|j| {
+        let ready = j.received > 0 || j.wants_index;
+        let skip = !ready || (j.built.is_some() && j.index_quick == Some(quick));
+        if !skip {
+            j.index_quick = Some(quick);
+            j.index_checked = millis;
         }
-    }
-    let listed: u64 = kinds.iter().map(|k| host.recipes_of_type(k).len() as u64).sum();
-    let received = with(|j| j.received) ^ (listed << 20);
-    let (built, from_tabs) = with(|j| (j.built, j.from_tabs));
-    let up_to_date = built == Some((version, received));
-    if up_to_date && from_tabs {
+        skip
+    });
+    if skip {
         return;
     }
-    let catalog = host.creative_tabs(CreativeTabPermissions::Normal).ok();
+    let started = std::time::Instant::now();
+    let received = with(|j| j.received);
+    let (built, from_tabs) = with(|j| (j.built, j.from_tabs));
+    let up_to_date = built == Some((version, received));
+    let counted = started.elapsed();
+    let _ = from_tabs;
+    // A current index only looks at the catalog the game already built (the creative screen's, or the first
+    // rebuild's): reading `creative_tabs` would build it again.
+    let catalog = if up_to_date {
+        host.built_creative_tabs().ok().flatten()
+    } else {
+        host.creative_tabs(CreativeTabPermissions::Normal).ok()
+    };
     let tabs = catalog.as_deref().map_or(&[][..], |catalog| catalog.tabs.as_slice());
-    if up_to_date && !tabs.iter().any(|t| t.category) {
+    // The tabs as last built from: a catalog whose category tabs list no items (`shown` empty, so `from_tabs` stays
+    // false) rebuilt the whole index and the panel every frame before (ten mods: ~45 ms a frame).
+    let tabs_key = (
+        tabs.iter().filter(|t| t.category).count(),
+        tabs.iter().filter(|t| t.category).map(|t| t.display_items.len()).sum::<usize>(),
+    );
+    if up_to_date && (!tabs.iter().any(|t| t.category) || with(|j| j.tabs_key == Some(tabs_key))) {
+        slow_note("reading the creative tabs", counted, started.elapsed());
         return;
     }
     let keys = host.item_keys();
@@ -297,11 +350,20 @@ fn ensure_index(host: &mut dyn ClientHost) {
         let old = std::mem::replace(&mut j.categories, categories);
         j.cards = cards;
         j.built = Some((version, received));
+        j.tabs_key = Some(tabs_key);
         j.from_tabs = !shown.is_empty();
         // jeiA: the open window stays, found again in the new index (it used to close).
         j.reopen_after_rebuild(&old);
         j.actions.push(Action::Panel);
     });
+    eprintln!("[jei] index rebuilt in {} ms (recipes counted in {} ms)", started.elapsed().as_millis(), counted.as_millis());
+}
+
+/// A full index check that found nothing to rebuild but took long (a frame's budget is ~16 ms) is logged.
+fn slow_note(what: &str, counted: std::time::Duration, total: std::time::Duration) {
+    if total.as_micros() >= 2000 {
+        eprintln!("[jei] index check: {} ms ({what}; recipes counted in {} ms)", total.as_millis(), counted.as_millis());
+    }
 }
 
 #[mod_api::sunrise_mod]
@@ -371,6 +433,7 @@ impl Hooks for Mod {
         with(|j| {
             j.in_world = true;
             j.built = None;
+            j.wants_index = false;
         });
         sources::client::forget();
     }
@@ -385,16 +448,27 @@ impl Hooks for Mod {
         *displays::DISPLAYS.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
+    /// A creative catalog was built (the creative screen, or a read that builds it): the tabs JEI lists from may have
+    /// changed. Only counted here; the next frame's `ensure_index` reads the finished catalog.
+    fn build_creative_mode_tab_contents(&self, _host: HostSide<'_>, _event: &mut BuildCreativeModeTabContentsEvent<'_>) {
+        CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn tags_updated(&self, _context: &dyn ReloadContext, _event: &mut TagsUpdatedEvent) {
+        CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn recipes_received(&self, _host: &mut dyn ClientHost, _event: &mut RecipesReceivedEvent<'_>) {
         with(|j| j.received += 1);
     }
 
     fn render_frame_pre(&self, host: &mut dyn ClientHost, _event: &mut RenderFramePreEvent) {
+        let _perf = perf::Timer::start(true);
         if !with(|j| j.in_world) {
             return;
         }
-        ensure_index(host);
         let millis = host.millis();
+        ensure_index(host, millis);
         sources::client::request(host, millis);
         // No display table yet: ask the server, every five seconds.
         if displays::DISPLAYS.lock().unwrap_or_else(|e| e.into_inner()).is_none()
@@ -529,11 +603,30 @@ impl Hooks for Mod {
         if under { Flow::Cancel } else { Flow::Continue }
     }
 
-    /// The even dark background in its place, before the screen, the panel and JEI's window draw over it.
-    fn screen_render_pre(&self, _host: &dyn ClientHost, event: &mut ScreenRenderPreEvent<'_>) -> Flow {
+    /// The even dark background in its place, then JEI's item list, both before the screen: the screen's own
+    /// tooltips (drawn with the screen) go over the list, as in Java JEI. JEI's window and its tooltips draw after
+    /// the screen (`screen_render_post`).
+    fn screen_render_pre(&self, host: &dyn ClientHost, event: &mut ScreenRenderPreEvent<'_>) -> Flow {
+        let _perf = perf::Timer::start(false);
         if event.screen.id == "inventory" || event.screen.id == "creative" {
             let [w, h] = event.draw.size();
             event.draw.fill([0.0, 0.0, w, h], DIM);
+            let screen = event.screen;
+            // Asked before JEI's state is locked: the game's answer includes JEI's own `screen_exclusion_areas`.
+            let areas = extra_areas::areas(host, screen);
+            with(|j| {
+                if !j.in_world {
+                    return;
+                }
+                j.targets.clear();
+                j.frame_areas.clone_from(&areas);
+                if j.guide_open {
+                    j.list = None;
+                    j.search_focus = false;
+                } else {
+                    list::draw(j, &mut *event.draw, screen, &areas, screen.mouse);
+                }
+            });
         } else {
             // The window draws only over these screens (and a mod's own, which draws itself before the window):
             // another screen's tooltips stay.
@@ -548,6 +641,7 @@ impl Hooks for Mod {
     /// under JEI's window, not over it.
     #[listener(priority = -100)]
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        let _perf = perf::Timer::start(false);
         let screen = event.screen;
         let container = screen.id == "inventory" || screen.id == "creative";
         // `jei::api::show` and `/jei show` wait for a container screen (or a mod's own screen, `api::show_stack`):
@@ -571,9 +665,8 @@ impl Hooks for Mod {
                 }
             }
         });
-        // The areas the item list keeps clear of, asked before JEI's state is locked: the game's answer includes
-        // JEI's own `screen_exclusion_areas`, which locks it too.
-        let areas = if container { extra_areas::areas(host, screen) } else { Vec::new() };
+        // The areas the item list keeps clear of: this frame's, asked once before the screen (`screen_render_pre`): asking every mod again cost as much.
+        let areas = if container { with(|j| j.frame_areas.clone()) } else { Vec::new() };
         with(|j| {
             if !j.in_world {
                 return;
@@ -596,7 +689,15 @@ impl Hooks for Mod {
             }
             j.bar_rect = if container && !guide_open { bookmarks::rect(j, screen.rect, &areas) } else { None };
             j.screen_rect = container.then_some(screen.rect);
-            j.targets.clear();
+            j.guide_open = guide_open;
+            // The list needs the index even when the server's recipes never arrived (`ensure_index`).
+            if container {
+                j.wants_index = true;
+            }
+            // A container screen's targets were cleared, and its list drawn, before the screen (`screen_render_pre`).
+            if !container {
+                j.targets.clear();
+            }
             // JEI's own item list beside a container screen (`list`), around every extra area.
             // On the creative inventory too, as JEI's list is (beside its tabs, which the areas keep clear).
             // With the recipe window open, the screen under it (the creative tabs above it too) is dimmed as
@@ -605,9 +706,7 @@ impl Hooks for Mod {
                 let [sx, sy, sw, sh] = screen.rect;
                 event.draw.fill([sx - 4.0, sy - 36.0, sw + 8.0, sh + 72.0], 0xE010_1010);
             }
-            if container && !guide_open {
-                list::draw(j, &mut *event.draw, screen, &areas, screen.mouse);
-            } else {
+            if !container || guide_open {
                 j.list = None;
                 j.search_focus = false;
             }
@@ -687,6 +786,9 @@ impl Hooks for Mod {
         }
         let at = event.screen.mouse;
         with(|j| {
+            if list::release(j, at) {
+                return Flow::Cancel;
+            }
             if bookmarks::release(j, at) {
                 return Flow::Cancel;
             }
@@ -703,7 +805,7 @@ impl Hooks for Mod {
         if overlay_screen(event.screen.id) {
             return Flow::Continue;
         }
-        with(|j| if j.window.is_some() || j.dragging.is_some() { Flow::Cancel } else { Flow::Continue })
+        with(|j| if j.window.is_some() || j.dragging.is_some() || j.list_press.is_some() { Flow::Cancel } else { Flow::Continue })
     }
 
     fn screen_mouse_scrolled_pre(&self, _host: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
@@ -849,7 +951,7 @@ impl Hooks for Mod {
     }
 
     fn register_client_commands(&self, _host: &mut dyn ClientHost, event: &mut RegisterClientCommandsEvent<'_>) {
-        for usage in ["jei", "jei debug", "jei search [text:text]", "jei show <item:item>", "jei uses <item:item>", "jei why <item:item>", "jei areas", "jei bookmarks clear"] { // jeiA: why
+        for usage in ["jei", "jei debug", "jei search [text:text]", "jei show <item:item>", "jei uses <item:item>", "jei why <item:item>", "jei areas", "jei perf", "jei bookmarks clear"] { // jeiA: why
             event.commands.push(Command::new(usage).executes_client(move |host, invocation| {
                 // The usage's words, then each argument as typed (JEI's own parsing below).
                 let mut line = usage.split(' ').take_while(|w| !w.starts_with('<') && !w.starts_with('[')).collect::<Vec<_>>().join(" ");
@@ -875,6 +977,7 @@ impl Hooks for Mod {
         with(|j| {
             j.close();
             j.dragging = None;
+            j.list_press = None;
             j.bar_rect = None;
             j.checks.clear();
         });
@@ -904,6 +1007,13 @@ let line = line.trim_start_matches('/');
             for l in line {
                 let _ = _host.chat_line(Text::literal(l));
             }
+        } else if rest == "perf" {
+            // JEI's own time per frame since the last `/jei perf` (frame hook + screen draw hooks).
+            let (frames, nanos, worst) = perf::take();
+            let avg = if frames == 0 { 0.0 } else { nanos as f64 / frames as f64 / 1000.0 };
+            let line = format!("[jei] perf: {avg:.3} us per frame over {frames} frames (worst hook {:.3} ms)", worst as f64 / 1e6);
+            eprintln!("{line}");
+            let _ = _host.chat_line(Text::literal(line));
         } else if rest == "areas" {
             // Outlines, on every screen, the areas JEI's item list keeps clear of (`extra_areas`); again to stop.
             let on = !SHOW_AREAS.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);

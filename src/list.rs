@@ -159,23 +159,39 @@ pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool) -> bo
             }
             return true;
         }
-        Some(Target::Stack(item)) => {
-            if shift {
-                jei.actions.push(crate::state::Action::Give(item, 64));
-            } else {
-                let focus = jei.focus_of(item, "");
-                jei.open(focus, button == 1);
-            }
-        }
-        Some(Target::Sub(item, components)) => {
-            if !shift {
-                let focus = jei.focus_of(item, &components);
-                jei.open(focus, button == 1);
-            }
+        // An item acts on the release over it, as Java JEI's click does (`release`): the press is only held, and
+        // both are JEI's, so the screen under the list never sees a press, a hold or a drag.
+        Some(t @ (Target::Stack(_) | Target::Sub(..))) => {
+            jei.list_press = Some((t, button, shift));
         }
         _ => {}
     }
     jei.search_focus = false;
+    true
+}
+
+/// A release: when the press was on a list item and the pointer is still on that item, shows its recipes (button
+/// 1: its uses; Shift: a stack of it). True when the press was the list's (the release is JEI's too).
+pub(crate) fn release(jei: &mut Jei, at: [f32; 2]) -> bool {
+    let Some((pressed, button, shift)) = jei.list_press.take() else { return false };
+    let key = |t: &Target| match t {
+        Target::Stack(i) => Some((*i, String::new())),
+        Target::Sub(i, c) => Some((*i, c.clone())),
+        _ => None,
+    };
+    let Some((item, components)) = key(&pressed) else { return true };
+    if jei.target_at(at).as_ref().and_then(key) != Some((item, components.clone())) {
+        return true;
+    }
+    if shift {
+        // `give` hands out the plain item only (a subtype would come out as the wrong stack).
+        if components.is_empty() {
+            jei.actions.push(crate::state::Action::Give(item, 64));
+        }
+    } else {
+        let focus = jei.focus_of(item, &components);
+        jei.open(focus, button == 1);
+    }
     true
 }
 
