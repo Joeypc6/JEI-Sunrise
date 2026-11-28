@@ -118,17 +118,17 @@ pub(crate) fn snbt(spec: &str) -> Option<Compound> {
 // The cards.
 
 const CATEGORIES: [(&str, &str, &str, &[&str]); 11] = [
-    ("jei:world_gen", "World Gen", "minecraft:grass_block", &[]),
-    ("jei:block_drops", "Block Drops", "minecraft:diamond_pickaxe", &["minecraft:diamond_pickaxe"]),
-    ("jei:mob_drops", "Mob Drops", "minecraft:zombie_head", &[]),
-    ("jei:chest_loot", "Chest Loot", "minecraft:chest", &["minecraft:chest"]),
-    ("jei:archaeology", "Archaeology", "minecraft:brush", &["minecraft:brush"]),
-    ("jei:fishing", "Fishing", "minecraft:fishing_rod", &["minecraft:fishing_rod"]),
-    ("jei:bartering", "Piglin Bartering", "minecraft:gold_ingot", &["minecraft:gold_ingot"]),
-    ("jei:shearing", "Shearing", "minecraft:shears", &["minecraft:shears"]),
-    ("jei:villager_trades", "Villager Trades", "minecraft:emerald", &[]),
-    ("jei:other_sources", "Other Sources", "minecraft:knowledge_book", &[]),
-    ("jei:how_to_get", "How To Get It", "minecraft:book", &[]),
+    ("jei:world_gen", "jei.category.world_gen", "minecraft:grass_block", &[]),
+    ("jei:block_drops", "jei.category.block_drops", "minecraft:diamond_pickaxe", &["minecraft:diamond_pickaxe"]),
+    ("jei:mob_drops", "jei.category.mob_drops", "minecraft:zombie_head", &[]),
+    ("jei:chest_loot", "jei.category.chest_loot", "minecraft:chest", &["minecraft:chest"]),
+    ("jei:archaeology", "jei.category.archaeology", "minecraft:brush", &["minecraft:brush"]),
+    ("jei:fishing", "jei.category.fishing", "minecraft:fishing_rod", &["minecraft:fishing_rod"]),
+    ("jei:bartering", "jei.category.bartering", "minecraft:gold_ingot", &["minecraft:gold_ingot"]),
+    ("jei:shearing", "jei.category.shearing", "minecraft:shears", &["minecraft:shears"]),
+    ("jei:villager_trades", "jei.category.villager_trades", "minecraft:emerald", &[]),
+    ("jei:other_sources", "jei.category.other_sources", "minecraft:knowledge_book", &[]),
+    ("jei:how_to_get", "jei.category.how_to_get", "minecraft:book", &[]),
 ];
 
 /// What a drop needs or gets besides: Silk Touch, shears, Looting, Fortune.
@@ -250,12 +250,12 @@ pub(crate) fn add(cx: &Ctx<'_>, categories: &mut Vec<Category>, cards: &mut Vec<
                 None => "All biomes".to_owned(),
                 Some(b) => biome_list(b.iter(), index.biome_counts[ore.dimension]),
             };
-            c.texts.push(([22.0, 2.0], DIMENSIONS[ore.dimension].to_owned(), TEXT));
+            c.texts.push(([22.0, 2.0], format!("\u{2}jei.source.dimension.{}\u{3}", ore.dimension), TEXT));
             c.texts.push(([22.0, 11.0], clip(&scope, 24), 0xFF60_6060));
             let (bottom, height) = WORLD[ore.dimension];
             c.graph = Some(Graph { rect: [1.0, 22.0, 158.0, 34.0], values: ore.layers.clone(), bottom, top: bottom + height - 1, peak: ore.peak });
-            c.texts.push(([1.0, 72.0], format!("{} of blocks, Y {} to {}", percent(ore.share), ore.low, ore.high), TEXT));
-            c.texts.push(([1.0, 82.0], format!("Most at Y {}, about {} a chunk", ore.peak, trim_count(ore.per_chunk)), TEXT));
+            c.texts.push(([1.0, 72.0], format!("\u{2}jei.source.ore.share\u{3}{}\u{3}{}\u{3}{}", percent(ore.share), ore.low, ore.high), TEXT));
+            c.texts.push(([1.0, 82.0], format!("\u{2}jei.source.ore.peak\u{3}{}\u{3}{}", ore.peak, trim_count(ore.per_chunk)), TEXT));
             cards.push(c);
         }
     }
@@ -281,7 +281,7 @@ pub(crate) fn add(cx: &Ctx<'_>, categories: &mut Vec<Category>, cards: &mut Vec<
         }
         let mut c = Card::new(world, [160.0, 20.0], &format!("jei:natural/{}", short(block)));
         c.slot([1.0, 1.0], Role::Output, vec![(key, 1)]);
-        c.texts.push(([22.0, 5.0], "Generates in the world".to_owned(), TEXT));
+        c.texts.push(([22.0, 5.0], "\u{2}jei.source.generates\u{3}".to_owned(), TEXT));
         for l in lines {
             c.texts.push(([0.0, 0.0], format!("\u{1}{l}"), TEXT));
         }
@@ -362,11 +362,11 @@ pub(crate) fn add(cx: &Ctx<'_>, categories: &mut Vec<Category>, cards: &mut Vec<
             c.hovers.push(([46.0, 11.0, 120.0, 10.0], vec![spawn.clone()]));
         }
         match category.as_str() {
-            "monster" => info.push("Light: 0".to_owned()),
-            "creature" => info.push("Light: 9 or more".to_owned()),
+            "monster" => info.push("\u{2}jei.source.light.dark\u{3}".to_owned()),
+            "creature" => info.push("\u{2}jei.source.light.bright\u{3}".to_owned()),
             _ => {}
         }
-        info.push(format!("XP: {}", experience(&mob, &category)));
+        info.push(format!("\u{2}jei.source.xp\u{3}{}", experience(&mob, &category)));
         for (i, line) in info.into_iter().enumerate() {
             c.texts.push(([46.0, 12.0 + i as f32 * 10.0], line, 0xFF60_6060));
         }

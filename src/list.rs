@@ -61,7 +61,8 @@ pub(crate) fn layout(screen: [f32; 4], gui: [f32; 2], areas: &[[f32; 4]]) -> Opt
         cells,
         prev: [prev_x, MARGIN, 13.0, 13.0],
         next: [x + grid_w - 13.0, MARGIN, 13.0, 13.0],
-        search: [x, gui[1] - MARGIN - SEARCH, grid_w, SEARCH],
+        // Room for the options button right of the box (`options::button_rect`).
+        search: [x, gui[1] - MARGIN - SEARCH, grid_w - SEARCH - 2.0, SEARCH],
     })
 }
 
@@ -70,48 +71,114 @@ pub(crate) fn pages(count: usize, per_page: usize) -> usize {
     if per_page == 0 { 1 } else { count.div_ceil(per_page).max(1) }
 }
 
+/// What one page of the list draws, worked out once per page, search, layout or list change (Java JEI's
+/// `IngredientListBatchRenderer`): each frame only draws it. Its key is everything it is made from.
+#[derive(Clone, Debug)]
+pub(crate) struct PageCache {
+    key: (([f32; 4], [f32; 2]), Vec<[f32; 4]>, usize, u64),
+    layout: Layout,
+    pages: usize,
+    label: String,
+    label_x: f32,
+    /// "<" and ">" centred in their buttons.
+    arrows_x: [f32; 2],
+    /// Each shown item: its cell, where its icon goes, the item, its stack when it has components (parsed once
+    /// here, not every frame), and its target.
+    cells: Vec<([f32; 4], [f32; 2], ItemKey, Option<ItemStack>, Target)>,
+    /// The cells of hidden items, drawn on red in edit mode (by `cells` index).
+    hidden: Vec<usize>,
+}
+
 /// Draws the list for this frame and records its targets (items, buttons) for clicks, keys and tooltips.
 /// `areas` are the screen's extra areas (`extra_areas::areas`), asked by the caller before JEI's state was locked.
-pub(crate) fn draw(jei: &mut Jei, draw: &mut dyn DrawContext, screen: &ScreenView<'_>, areas: &[[f32; 4]], mouse: [f32; 2]) {
-    let Some(l) = layout(screen.rect, draw.size(), areas) else {
-        jei.list = None;
-        return;
-    };
-    let per_page = l.cells.len();
-    let pages = pages(jei.listed.len(), per_page);
-    jei.list_page = jei.list_page.min(pages - 1);
-    let page = jei.list_page;
+pub(crate) fn draw(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, screen: &ScreenView<'_>, areas: &[[f32; 4]], mouse: [f32; 2]) {
+    let gui = draw.size();
+    let fresh = jei.list_cache.as_ref().is_some_and(|c| {
+        c.key.0 == (screen.rect, gui) && c.key.1 == areas && c.key.2 == jei.list_page && c.key.3 == jei.listed_gen
+    });
+    if !fresh {
+        let Some(l) = layout(screen.rect, gui, areas) else {
+            jei.list = None;
+            jei.list_cache = None;
+            return;
+        };
+        let per_page = l.cells.len();
+        let pages = pages(jei.listed.len(), per_page);
+        jei.list_page = jei.list_page.min(pages - 1);
+        let start = jei.list_page * per_page;
+        let cells = l
+            .cells
+            .iter()
+            .zip(jei.listed.iter().skip(start))
+            .map(|(slot, (item, components))| {
+                let r = l.grid.cell_rect(*slot);
+                let at = [r[0] + 1.0, r[1] + 1.0];
+                if let Some(fluid) = crate::state::entry_fluid(components) {
+                    (r, at, *item, None, Target::Fluid(fluid.to_owned(), 1000))
+                } else if components.is_empty() {
+                    (r, at, *item, None, Target::Stack(*item))
+                } else {
+                    (r, at, *item, crate::api::stack_with(*item, 1, components), Target::Sub(*item, components.clone()))
+                }
+            })
+            .collect::<Vec<_>>();
+        let hidden = if jei.edit_mode {
+            jei.listed.iter().skip(start).take(cells.len()).enumerate().filter(|(_, (k, c))| crate::hidden::is_hidden(jei, *k, c)).map(|(i, _)| i).collect()
+        } else {
+            Vec::new()
+        };
+        let label = format!("{}/{}", jei.list_page + 1, pages);
+        let tw = draw.text_width(&label);
+        // Centred between the two buttons.
+        let (from, to) = (l.prev[0] + l.prev[2], l.next[0]);
+        let label_x = (from + (to - from - tw) / 2.0).floor();
+        let arrow_x = |r: [f32; 4], a: &str| r[0] + ((r[2] - draw.text_width(a)) / 2.0).floor() + 0.5;
+        let arrows_x = [arrow_x(l.prev, "<"), arrow_x(l.next, ">")];
+        jei.list = Some(l.clone());
+        jei.list_cache = Some(PageCache {
+            key: ((screen.rect, gui), areas.to_vec(), jei.list_page, jei.listed_gen),
+            layout: l,
+            pages,
+            label,
+            label_x,
+            arrows_x,
+            cells,
+            hidden,
+        });
+    }
+    // Out of the state while it draws (the targets go into the state), back at the end.
+    let Some(c) = jei.list_cache.take() else { return };
+    if jei.list.is_none() {
+        jei.list = Some(c.layout.clone());
+    }
+    let l = &c.layout;
     // The page row: "<", "page/pages", ">".
-    for (r, label, target) in [(l.prev, "<", Target::ListPrev), (l.next, ">", Target::ListNext)] {
-        crate::window::button(draw, r, inside(r, mouse), pages > 1);
-        let tw = draw.text_width(label);
-        draw.text(label, [r[0] + ((r[2] - tw) / 2.0).floor() + 0.5, r[1] + 3.0], 0xFFFF_FFFF, true);
+    for ((r, label, target), x) in [(l.prev, "<", Target::ListPrev), (l.next, ">", Target::ListNext)].into_iter().zip(c.arrows_x) {
+        crate::window::button(draw, r, inside(r, mouse), c.pages > 1);
+        draw.text(label, [x, r[1] + 3.0], 0xFFFF_FFFF, true);
         jei.targets.push((r, target));
     }
-    let label = format!("{}/{}", page + 1, pages);
-    let tw = draw.text_width(&label);
-    // Centred between the two buttons.
-    let (from, to) = (l.prev[0] + l.prev[2], l.next[0]);
-    draw.text(&label, [(from + (to - from - tw) / 2.0).floor(), l.prev[1] + 3.0], 0xFFFF_FFFF, true);
-    // The grid: this page's items, each in the next usable cell.
-    let start = page * per_page;
-    for (slot, (item, components)) in l.cells.iter().zip(jei.listed.iter().skip(start)) {
-        let r = l.grid.cell_rect(*slot);
-        let at = [r[0] + 1.0, r[1] + 1.0];
-        let hovered = inside(r, mouse);
-        if components.is_empty() {
-            draw.item(*item, at, 16.0);
-            jei.targets.push((r, Target::Stack(*item)));
-        } else {
-            if let Some(stack) = crate::api::stack_with(*item, 1, components) {
-                draw.gui_draw_item_with(&stack, at, None);
+    draw.text(&c.label, [c.label_x, l.prev[1] + 3.0], 0xFFFF_FFFF, true);
+    // The grid: this page's items.
+    let t = std::time::Instant::now();
+    for &i in &c.hidden {
+        let at = c.cells[i].1;
+        draw.fill([at[0] - 1.0, at[1] - 1.0, 18.0, 18.0], 0xC0C0_2020);
+    }
+    for (r, at, item, stack, target) in &c.cells {
+        match (stack, target) {
+            (_, Target::Fluid(fluid, _)) => draw.fluid(fluid, *at, 16.0),
+            (None, _) => {
+                draw.item(*item, *at, 16.0);
             }
-            jei.targets.push((r, Target::Sub(*item, components.clone())));
+            (Some(stack), _) => draw.gui_draw_item_with(stack, *at, None),
         }
-        if hovered {
+        if inside(*r, mouse) {
             draw.fill([at[0], at[1], 16.0, 16.0], 0x80FF_FFFF);
         }
     }
+    crate::perf::add(&crate::perf::ITEMS, t);
+    jei.targets.extend(c.cells.iter().map(|(r, _, _, _, target)| (*r, target.clone())));
     // The search box.
     let s = l.search;
     draw.fill(s, if jei.search_focus { 0xFFFF_FFFF } else { 0xFFA0_A0A0 });
@@ -129,13 +196,15 @@ pub(crate) fn draw(jei: &mut Jei, draw: &mut dyn DrawContext, screen: &ScreenVie
     }
     draw.text(&text, [s[0] + 4.0, s[1] + 6.0], 0xFFE0_E0E0, true);
     jei.targets.push((s, Target::ListSearch));
-    jei.list = Some(l);
+    let grid = [l.grid.origin[0], l.grid.origin[1], l.grid.columns as f32 * l.grid.cell, l.grid.rows as f32 * l.grid.cell];
+    crate::options::draw(jei, host, draw, grid, s, mouse);
+    jei.list_cache = Some(c);
 }
 
 /// A press at `at`: true when the list took it. Clicks on an item show its recipes (button 1: its uses; Shift:
 /// a stack of it, as JEI's cheat mode gives); the page buttons turn the page; the search box takes focus, a right
 /// click on it clears it. Any other press takes the focus away.
-pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool) -> bool {
+pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool, ctrl: bool) -> bool {
     let Some(l) = jei.list.clone() else {
         jei.search_focus = false;
         return false;
@@ -145,7 +214,14 @@ pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool) -> bo
         return false;
     }
     let pages = pages(jei.listed.len(), l.cells.len());
-    match jei.target_at(at) {
+    let target = jei.target_at(at);
+    if let Some(t) = &target
+        && crate::options::press(jei, t)
+    {
+        jei.search_focus = false;
+        return true;
+    }
+    match target {
         Some(Target::ListPrev) => {
             jei.list_page = if jei.list_page == 0 { pages - 1 } else { jei.list_page - 1 };
         }
@@ -161,7 +237,18 @@ pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool) -> bo
         }
         // An item acts on the release over it, as Java JEI's click does (`release`): the press is only held, and
         // both are JEI's, so the screen under the list never sees a press, a hold or a drag.
-        Some(t @ (Target::Stack(_) | Target::Sub(..))) => {
+        // Edit mode: Ctrl-click hides the item or shows it again (Ctrl-Shift: every stack of it), as Java JEI's.
+        Some(Target::Stack(item)) if jei.edit_mode && ctrl => {
+            crate::hidden::toggle(jei, item, "", shift);
+            jei.actions.push(crate::state::Action::SaveHidden);
+            jei.actions.push(crate::state::Action::Panel);
+        }
+        Some(Target::Sub(item, components)) if jei.edit_mode && ctrl => {
+            crate::hidden::toggle(jei, item, &components, shift);
+            jei.actions.push(crate::state::Action::SaveHidden);
+            jei.actions.push(crate::state::Action::Panel);
+        }
+        Some(t @ (Target::Stack(_) | Target::Sub(..) | Target::Fluid(..))) => {
             jei.list_press = Some((t, button, shift));
         }
         _ => {}
@@ -172,8 +259,24 @@ pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool) -> bo
 
 /// A release: when the press was on a list item and the pointer is still on that item, shows its recipes (button
 /// 1: its uses; Shift: a stack of it). True when the press was the list's (the release is JEI's too).
+/// The stack of the list item being pressed (dragged), for a ghost target (`ghost`); None for a fluid.
+pub(crate) fn pressed_stack(jei: &Jei) -> Option<ItemStack> {
+    match &jei.list_press.as_ref()?.0 {
+        Target::Stack(k) => Some(ItemStack::of(*k)),
+        Target::Sub(k, c) => crate::api::stack_with(*k, 1, c),
+        _ => None,
+    }
+}
+
 pub(crate) fn release(jei: &mut Jei, at: [f32; 2]) -> bool {
     let Some((pressed, button, shift)) = jei.list_press.take() else { return false };
+    // A fluid: its recipes (button 1: its uses), when released over the same fluid.
+    if let Target::Fluid(fluid, _) = &pressed {
+        if matches!(jei.target_at(at), Some(Target::Fluid(f, _)) if f == *fluid) {
+            jei.open(crate::view::Focus::Fluid(fluid.clone()), button == 1);
+        }
+        return true;
+    }
     let key = |t: &Target| match t {
         Target::Stack(i) => Some((*i, String::new())),
         Target::Sub(i, c) => Some((*i, c.clone())),
@@ -183,10 +286,12 @@ pub(crate) fn release(jei: &mut Jei, at: [f32; 2]) -> bool {
     if jei.target_at(at).as_ref().and_then(key) != Some((item, components.clone())) {
         return true;
     }
-    if shift {
+    // Shift, or cheat mode (`options`): give it, a stack (cheat mode's right click: one).
+    if shift || jei.cheat_mode {
         // `give` hands out the plain item only (a subtype would come out as the wrong stack).
         if components.is_empty() {
-            jei.actions.push(crate::state::Action::Give(item, 64));
+            let count = if jei.cheat_mode && !shift && button == 1 { 1 } else { 64 };
+            jei.actions.push(crate::state::Action::Give(item, count));
         }
     } else {
         let focus = jei.focus_of(item, &components);

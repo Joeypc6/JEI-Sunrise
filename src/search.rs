@@ -14,6 +14,10 @@ pub(crate) fn ensure_names(jei: &mut Jei, host: &dyn ClientHost) {
         .items
         .iter()
         .map(|(k, components)| {
+            // A fluid is named by its own name (`extra_names`), not its bucket's tooltip.
+            if crate::state::entry_fluid(components).is_some() {
+                return (jei.extra_names.get(&(*k, components.clone())).cloned().unwrap_or_default(), String::new());
+            }
             // A subtype's own tooltip (Potion of Swiftness, Sharpness V), so its name and effects are searchable.
             let stack = crate::api::stack_with(*k, 1, components).unwrap_or_else(|| ItemStack::of(*k));
             let lines = ItemResource::of(&stack).tooltip(host, false, false).unwrap_or_default();
@@ -80,7 +84,7 @@ fn terms(query: &str) -> Vec<String> {
 
 /// The items of every tag whose name contains `name`, as Java JEI matches `#` terms: `#ingot` finds `c:ingots` and
 /// `c:ingots/iron`, `#ore` the ore tags.
-fn tag_items(host: &dyn Host, name: &str) -> Vec<ItemKey> {
+pub(crate) fn tag_items(host: &dyn Host, name: &str) -> Vec<ItemKey> {
     let tags = host.tags();
     let candidates: Vec<String> = match tags.item_tag_names() {
         Some(names) => names.iter().map(|n| n.to_string()).filter(|n| n.contains(name)).collect(),
@@ -133,7 +137,11 @@ pub(crate) fn filter(jei: &Jei, host: &dyn Host, query: &str) -> Vec<(ItemKey, S
                     if matches!(t, "" | "@" | "#" | "$" | "&" | "%") {
                         return true;
                     }
-                    let hit = term_hits(t, id, name, tip, t.starts_with('#') && tag.contains(k));
+                    // `%` the creative tabs the item is in, by their names (Java JEI's `%`).
+                    let hit = match t.strip_prefix('%') {
+                        Some(tab) => jei.item_tabs.get(k).is_some_and(|ts| ts.iter().any(|n| n.contains(tab))),
+                        None => term_hits(t, id, name, tip, t.starts_with('#') && tag.contains(k)),
+                    };
                     hit != neg
                 })
             })

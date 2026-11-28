@@ -1,10 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.5.7 (unreleased)
 
 - Pinned to Sunrise Dev 2026-11-26 (ba1f24e). Bookmarks are a file in the game's `config/` folder (`Host::config_dir`). `/jei` commands run through client command executors. Give: in creative as before; out of creative, cheat mode asks the server with `/give`, which checks the player may.
-- Recipe cards: `RecipeDef::animated_dir` animates a sprite part as JEI's `IDrawableAnimated`: the side it starts from (`AnimStart`), inverted or not, and ticks per cycle. A furnace's flame burns down (`Top`, inverted) and an energy bar can drain. `animated` (left to right) is unchanged.
 - The server sends its recipe types again (off since 0.5.3 for sunrise-org/sunrise#4060, fixed in this build): native mods' recipes that live only in their own data show in JEI.
+- Much faster: JEI made its item index again, or counted every recipe, on every frame, even with no screen open (ten mods: 16 FPS). It now builds once when the server's recipes arrive and again only when something changes (recipes re-sent, `/reload`, a creative catalog built, tags reloaded). An idle frame costs JEI about 4 microseconds. The item list works out each page once and only draws it after that.
+- Clicking an item in the list shows its recipes when the button is released over it, as in Java JEI; the screen under the list never sees the press, a hold or a drag.
+- The screen's own tooltips draw over JEI's item list, not under it.
+- Recipe window: the screen under it is dimmed, and a click on a creative tab behind it no longer opens that tab.
+- Animated cards: the furnace's arrow fills and its flame burns down; `RecipeDef::animated_dir` animates a sprite part from any side, as JEI's `IDrawableAnimated` (an energy bar can drain). Category JSON takes `"animations"`.
+- Search: `%building` matches the items of creative tabs whose name contains it, as Java JEI's `%`; `#ingot` matches every tag whose name contains it (`#c:ingots`); `@ae2` and `@hnn` match a mod's id, its full name or its initials. Ctrl+V pastes, Ctrl+A selects the text, Ctrl+C and Ctrl+X copy and cut it, and Ctrl+C over an item copies its name.
+- Tooltips name the mod once (the full name).
+- Bookmarks start at the screen's left edge and fill left to right, with no slot frames, clear of a screen's side panels.
+- Shapeless recipes say "Shapeless" beside the icon.
+- Ghost ingredients, as Java JEI's `IGhostIngredientHandler`: `jei::ghost::register(menu, targets, accept)` lists the places on a mod's screen that take an item dragged from JEI's list (a filter slot); JEI outlines them during the drag and hands the dropped stack to the mod.
+- For other mods: `RecipeDef::cycle_text` (lines that step through values, translated), `RecipeDef::text_wrapped` and JSON `"wrap"`/`"center"` (text wrapped to the card, cards grow to fit), `api::show_recipes`/`show_uses`. With GuideME installed, R and U over an item in a guide open its recipes in JEI and close the guide.
+- New categories, as Java JEI's: Brewing (every brewing recipe the game has, other mods' too), Composting (every compostable item and its chance) and Anvil (repairing with a material, combining two damaged items, and enchanted books on every item they apply to).
+- Fluids are listed after the items, as in Java JEI: hover for the name, click for the recipes that make or (right click) use them.
+- JEI's own text in eleven languages (English, Spanish, German, French, Portuguese, Russian, Chinese, Japanese, Korean, Italian, Polish), and the source tabs' titles, Shapeless and fuel lines translated.
+- An options button beside the search box opens JEI's options: cheat mode (a click gives the item: left a stack, right one), edit mode, the bookmark bar and the item list on or off; Ctrl+O shows or hides the item list, as in Java JEI. Kept in `config/jei/options.txt`.
+- Hiding items, as Java JEI's edit mode: `/jei edit` turns it on and off; in it hidden items show on red, Ctrl-click hides an item or shows it again, Ctrl-Shift-click every stack of it. Kept in `config/jei/hidden.txt`.
+- `/jei areas` outlines and names every area the item list keeps clear of; `/jei perf` shows JEI's own time per frame.
+
+## 0.5.6 (2026-11-24)
+
+- Pinned to Sunrise Dev 2026-11-24 (f8aa80e).
+- A registry page (`page.toml`, screenshots), licence notices and listing metadata; a release workflow for the repository.
 
 ## 0.5.3 (2026-11-21)
 

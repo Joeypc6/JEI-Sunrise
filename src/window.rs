@@ -596,9 +596,9 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
         let ix = x + card.size[0] - 6.0;
         shapeless_icon(draw, [ix, y - PAD + 2.0]);
         // The word beside the icon, so it reads without a hover.
-        let word = "Shapeless";
-        let tw = draw.text_width(word);
-        draw.text(word, [ix - tw - 2.0, y - PAD + 1.0], 0xFF80_8080, false);
+        let word = tr(host, "jei.tooltip.shapeless.recipe", "Shapeless");
+        let tw = draw.text_width(&word);
+        draw.text(&word, [ix - tw - 2.0, y - PAD + 1.0], 0xFF80_8080, false);
     }
     let mut info_y = y + 24.0;
     for (p, t, colour) in &card.texts {
@@ -814,7 +814,7 @@ pub(crate) fn click(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool) -> bo
         Some(Target::Hover(_)) => return true,
         Some(Target::Bookmark(_)) | Some(Target::Close) | Some(Target::Back) => return false,
         // The item list's own controls: `list::press` takes them before the window is asked.
-        Some(Target::ListPrev) | Some(Target::ListNext) | Some(Target::ListSearch) => return false,
+        Some(Target::ListPrev | Target::ListNext | Target::ListSearch | Target::ListOptions | Target::ListOption(_)) => return false,
         // A card's own tooltip area: nothing to press.
         Some(Target::Hover(_)) => return true,
         None => {

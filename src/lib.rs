@@ -16,6 +16,7 @@
 
 pub mod api;
 pub mod extra_areas;
+pub mod ghost;
 
 /// `/jei areas` is on: screens outline their extra areas.
 static SHOW_AREAS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -47,13 +48,22 @@ mod perf {
             }
         }
     }
-    /// (frames, total ns, worst single hook ns) since the last call, then reset.
-    pub(crate) fn take() -> (u64, u64, u64) {
-        (FRAMES.swap(0, Relaxed), NANOS.swap(0, Relaxed), WORST.swap(0, Relaxed))
+    /// Parts of the above, for `/jei perf`: the list's item draws, the screen's extra-area query.
+    pub(crate) static ITEMS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) static AREAS: AtomicU64 = AtomicU64::new(0);
+    pub(crate) fn add(part: &AtomicU64, since: std::time::Instant) {
+        part.fetch_add(since.elapsed().as_nanos() as u64, Relaxed);
+    }
+    /// (frames, total ns, worst single hook ns, items ns, areas ns) since the last call, then reset.
+    pub(crate) fn take() -> (u64, u64, u64, u64, u64) {
+        (FRAMES.swap(0, Relaxed), NANOS.swap(0, Relaxed), WORST.swap(0, Relaxed), ITEMS.swap(0, Relaxed), AREAS.swap(0, Relaxed))
     }
 }
 mod sources;
 mod bookmarks;
+mod brewing;
+mod hidden;
+mod options;
 mod list;
 mod displays;
 mod provider;
@@ -293,6 +303,16 @@ fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
     // shows (the knowledge book, the petrified oak slab) is left out, and so is the Operator Utilities tab (command
     // and structure blocks, the debug stick, barrier and light) whatever the player's permissions. Before the tabs
     // load, every item but those.
+    let mut item_tabs: std::collections::HashMap<ItemKey, Vec<String>> = std::collections::HashMap::new();
+    for t in tabs.iter().filter(|t| t.category) {
+        let name = host.text_string(&t.display_name).to_lowercase();
+        for s in &t.display_items {
+            let names = item_tabs.entry(s.item()).or_default();
+            if !names.contains(&name) {
+                names.push(name.clone());
+            }
+        }
+    }
     let shown: std::collections::HashSet<ItemKey> = tabs
         .iter()
         .filter(|t| t.category && t.id != "minecraft:op_blocks")
@@ -327,8 +347,27 @@ fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
         })
         .collect();
     let extra_counts = (groups.len(), groups.iter().map(|(_, s)| s.len()).sum::<usize>());
-    let entries = api::place_extras(entries, groups);
-    let cx = vanilla::Ctx { host, ids: &ids, fuels: &fuels };
+    let mut entries = api::place_extras(entries, groups);
+    // Fluids after the items, as Java JEI lists them: each world fluid a bucket holds (`ItemKey::bucket_fluid`), by
+    // the bucket's id less `_bucket`, checked against the fluid's own key (the API has no public read of a fluid
+    // key's id). A fluid whose bucket is named otherwise is not listed.
+    {
+        let states = host.block_states();
+        let mut seen: Vec<String> = Vec::new();
+        for k in &items {
+            let Some(fluid) = k.bucket_fluid(&states) else { continue };
+            let Some(id) = k.id(host).and_then(|i| i.strip_suffix("_bucket")).map(str::to_owned) else { continue };
+            if host.fluid_key(&id) != Some(fluid) || seen.contains(&id) {
+                continue;
+            }
+            let entry = (*k, format!("{}{id}", state::FLUID));
+            extra_names.insert(entry.clone(), host.fluid_name(&id).to_lowercase());
+            entries.push(entry);
+            seen.push(id);
+        }
+    }
+    let potions: Vec<String> = host.potions().into_iter().map(|p| p.id).collect();
+    let cx = vanilla::Ctx { host, ids: &ids, fuels: &fuels, potions: &potions };
     let mut categories = vanilla::categories(&cx);
     let mut cards = vanilla::cards(&cx);
     provider::add(&cx, &mut categories, &mut cards);
@@ -340,6 +379,7 @@ fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
         api::with(|r| r.subtypes.clone()).into_iter().filter_map(|(i, c)| ids.get(&i).map(|k| (*k, c))).collect();
     with(|j| {
         j.subtypes = subtypes;
+        j.item_tabs = item_tabs;
         j.ids = ids;
         if j.items != entries || j.extra_names != extra_names {
             j.names.clear();
@@ -485,6 +525,8 @@ impl Hooks for Mod {
         with(|j| {
             j.millis = millis;
             bookmarks::load(j, host);
+            hidden::load(j, host);
+            options::load(j, host);
         });
         let actions = with(|j| std::mem::take(&mut j.actions));
         for action in actions {
@@ -520,6 +562,9 @@ impl Hooks for Mod {
                     }
                 }
                 Action::SaveBookmarks => with(|j| bookmarks::save(j, host)),
+                Action::SaveHidden => with(|j| hidden::save(j, host)),
+                Action::SaveOptions => with(|j| options::save(j, host)),
+                Action::Ghost(accept, id, stack) => accept(host, id, &stack),
                 // jeiA
                 Action::Say(line) => {
                     let _ = host.chat_line(Text::literal(line));
@@ -613,18 +658,20 @@ impl Hooks for Mod {
             event.draw.fill([0.0, 0.0, w, h], DIM);
             let screen = event.screen;
             // Asked before JEI's state is locked: the game's answer includes JEI's own `screen_exclusion_areas`.
+            let t = std::time::Instant::now();
             let areas = extra_areas::areas(host, screen);
+            perf::add(&perf::AREAS, t);
             with(|j| {
                 if !j.in_world {
                     return;
                 }
                 j.targets.clear();
                 j.frame_areas.clone_from(&areas);
-                if j.guide_open {
+                if j.guide_open || j.hide_list {
                     j.list = None;
                     j.search_focus = false;
                 } else {
-                    list::draw(j, &mut *event.draw, screen, &areas, screen.mouse);
+                    list::draw(j, host, &mut *event.draw, screen, &areas, screen.mouse);
                 }
             });
         } else {
@@ -665,6 +712,8 @@ impl Hooks for Mod {
                 }
             }
         });
+        // While a list item is dragged: the mods' ghost targets here (`ghost`), asked before JEI's state is locked.
+        let ghosts = if with(|j| j.list_press.is_some()) { ghost::targets(host, screen) } else { Vec::new() };
         // The areas the item list keeps clear of: this frame's, asked once before the screen (`screen_render_pre`): asking every mod again cost as much.
         let areas = if container { with(|j| j.frame_areas.clone()) } else { Vec::new() };
         with(|j| {
@@ -687,7 +736,7 @@ impl Hooks for Mod {
             if j.menu.as_deref() != screen.menu {
                 j.menu = screen.menu.map(str::to_owned);
             }
-            j.bar_rect = if container && !guide_open { bookmarks::rect(j, screen.rect, &areas) } else { None };
+            j.bar_rect = if container && !guide_open && !j.hide_bookmarks { bookmarks::rect(j, screen.rect, &areas) } else { None };
             j.screen_rect = container.then_some(screen.rect);
             j.guide_open = guide_open;
             // The list needs the index even when the server's recipes never arrived (`ensure_index`).
@@ -711,10 +760,28 @@ impl Hooks for Mod {
                 j.search_focus = false;
             }
             window::draw(j, host, &mut *event.draw, screen.mouse);
+            // A list item dragged toward ghost targets: the targets outlined (the one under the pointer lit), the item
+            // under the pointer, as Java JEI draws a drag.
+            if !ghosts.is_empty()
+                && let Some(stack) = list::pressed_stack(j)
+            {
+                let over = ghost::target_at(&ghosts, screen.mouse).map(|(g, _)| g);
+                for (g, _) in &ghosts {
+                    let [x, y, w, h] = g.rect;
+                    let c = if over == Some(*g) { 0xFFFF_FF80 } else { 0xFF80_FF80 };
+                    for r in [[x, y, w, 1.0], [x, y + h - 1.0, w, 1.0], [x, y, 1.0, h], [x + w - 1.0, y, 1.0, h]] {
+                        event.draw.fill(r, c);
+                    }
+                    if over == Some(*g) {
+                        event.draw.fill(g.rect, 0x40FF_FF80);
+                    }
+                }
+                event.draw.gui_draw_item_with(&stack, [screen.mouse[0] - 8.0, screen.mouse[1] - 8.0], None);
+            }
             // The list's tooltip (the recipe window draws its own, over everything).
             if j.window.is_none()
                 && j.list.as_ref().is_some_and(|l| state::inside(l.rect, screen.mouse))
-                && matches!(j.target_at(screen.mouse), Some(state::Target::Stack(_) | state::Target::Sub(..)))
+                && matches!(j.target_at(screen.mouse), Some(state::Target::Stack(_) | state::Target::Sub(..) | state::Target::Fluid(..)))
             {
                 window::tooltip(j, host, &mut *event.draw, screen.mouse);
             }
@@ -753,10 +820,11 @@ impl Hooks for Mod {
             return Flow::Continue;
         }
         let shift = host.modifiers().shift();
+        let ctrl = host.modifiers().control();
         let at = event.screen.mouse;
         with(|j| {
             // JEI's own item list: its items, page buttons and search box.
-            if list::press(j, at, event.button, shift) {
+            if list::press(j, at, event.button, shift, ctrl) {
                 return Flow::Cancel;
             }
             if j.window.is_some() {
@@ -785,7 +853,17 @@ impl Hooks for Mod {
             return Flow::Continue;
         }
         let at = event.screen.mouse;
+        // A list item dragged onto a mod's ghost target (`ghost`): asked before JEI's state is locked, as a mod's
+        // function may call JEI's API.
+        let ghosts = if with(|j| j.list_press.is_some()) { ghost::targets(_host, event.screen) } else { Vec::new() };
         with(|j| {
+            if let Some((g, accept)) = ghost::target_at(&ghosts, at)
+                && let Some(stack) = list::pressed_stack(j)
+            {
+                j.list_press = None;
+                j.actions.push(Action::Ghost(accept, g.id, stack));
+                return Flow::Cancel;
+            }
             if list::release(j, at) {
                 return Flow::Cancel;
             }
@@ -834,6 +912,12 @@ impl Hooks for Mod {
         let paste = if event.key == "key.keyboard.v" && host.modifiers().control() { host.clipboard_text() } else { None };
         with(|j| {
             let ctrl = host.modifiers().control();
+            // Ctrl+O shows or hides JEI's item list, as Java JEI's "Toggle Item List Overlay" (saved with the options).
+            if ctrl && !j.search_focus && event.key == "key.keyboard.o" {
+                j.hide_list = !j.hide_list;
+                j.actions.push(Action::SaveOptions);
+                return Flow::Cancel;
+            }
             if let Some(text) = paste.filter(|_| j.search_focus) {
                 // Pasting over a Ctrl+A selection replaces it.
                 let mut s = if std::mem::take(&mut j.search_all) { String::new() } else { j.search.clone() };
@@ -951,7 +1035,7 @@ impl Hooks for Mod {
     }
 
     fn register_client_commands(&self, _host: &mut dyn ClientHost, event: &mut RegisterClientCommandsEvent<'_>) {
-        for usage in ["jei", "jei debug", "jei search [text:text]", "jei show <item:item>", "jei uses <item:item>", "jei why <item:item>", "jei areas", "jei perf", "jei bookmarks clear"] { // jeiA: why
+        for usage in ["jei", "jei debug", "jei search [text:text]", "jei show <item:item>", "jei uses <item:item>", "jei why <item:item>", "jei areas", "jei edit", "jei perf", "jei bookmarks clear"] { // jeiA: why
             event.commands.push(Command::new(usage).executes_client(move |host, invocation| {
                 // The usage's words, then each argument as typed (JEI's own parsing below).
                 let mut line = usage.split(' ').take_while(|w| !w.starts_with('<') && !w.starts_with('[')).collect::<Vec<_>>().join(" ");
@@ -1007,11 +1091,24 @@ let line = line.trim_start_matches('/');
             for l in line {
                 let _ = _host.chat_line(Text::literal(l));
             }
+        } else if rest == "edit" {
+            // Java JEI's edit mode: hidden items listed again, Ctrl-click hides or shows one.
+            let on = with(|j| {
+                j.edit_mode = !j.edit_mode;
+                j.actions.push(Action::Panel);
+                j.edit_mode
+            });
+            let key = if on { "jei.edit.on" } else { "jei.edit.off" };
+            let fallback = if on { "JEI edit mode: Ctrl-click hides an item or shows it again, Ctrl-Shift-click every stack of it" } else { "JEI edit mode off" };
+            let _ = _host.chat_line(Text::literal(_host.translate(key).unwrap_or_else(|| fallback.to_owned())));
         } else if rest == "perf" {
             // JEI's own time per frame since the last `/jei perf` (frame hook + screen draw hooks).
-            let (frames, nanos, worst) = perf::take();
-            let avg = if frames == 0 { 0.0 } else { nanos as f64 / frames as f64 / 1000.0 };
-            let line = format!("[jei] perf: {avg:.3} us per frame over {frames} frames (worst hook {:.3} ms)", worst as f64 / 1e6);
+            let (frames, nanos, worst, items, areas) = perf::take();
+            let per = |n: u64| if frames == 0 { 0.0 } else { n as f64 / frames as f64 / 1000.0 };
+            let line = format!(
+                "[jei] perf: {:.3} us per frame over {frames} frames (worst hook {:.3} ms; item draws {:.3} us, extra areas {:.3} us)",
+                per(nanos), worst as f64 / 1e6, per(items), per(areas)
+            );
             eprintln!("{line}");
             let _ = _host.chat_line(Text::literal(line));
         } else if rest == "areas" {
@@ -1103,8 +1200,13 @@ fn show_panel(host: &mut dyn ClientHost) {
         if !j.search.is_empty() {
             search::ensure_names(j, host);
         }
-        let listed = search::filter(j, host, &j.search.clone());
+        let mut listed = search::filter(j, host, &j.search.clone());
+        // Hidden ingredients are listed only in edit mode (on a red background there).
+        if !j.edit_mode && !j.hidden.is_empty() {
+            listed.retain(|(k, c)| !hidden::is_hidden(j, *k, c));
+        }
         j.listed = listed.clone();
+        j.listed_gen += 1;
         listed
     });
     // The panel reads components in the item syntax (`[k=v]`); JEI keeps them as JSON.

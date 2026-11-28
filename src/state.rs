@@ -10,6 +10,12 @@ use std::sync::Mutex;
 pub(crate) enum Action {
     /// Show the panel's items again (after a search, a reload, a new world).
     Panel,
+    /// Write the hidden ingredients' file (`hidden::save`).
+    SaveHidden,
+    /// Write the options' file (`options::save`).
+    SaveOptions,
+    /// An item from the list dropped on a mod's ghost target (`ghost`): its function, the target's id, the stack.
+    Ghost(crate::ghost::AcceptFn, u32, ItemStack),
     /// "+": the recipe's id, and Shift (as many sets as the items allow).
     Transfer(String, bool),
     /// "+" on a mod's own screen: the mod's function, the recipe's id and Shift.
@@ -104,6 +110,18 @@ pub(crate) enum Target {
     ListPrev,
     ListNext,
     ListSearch,
+    /// The options button beside the search box, and an option's row in its panel (`options`).
+    ListOptions,
+    ListOption(usize),
+}
+
+/// A list entry that is a fluid, not an item: its components field is this marker and the fluid's id
+/// (`minecraft:water`), and its item is the fluid's bucket. Java JEI lists fluids after the items.
+pub(crate) const FLUID: &str = "\u{0}fluid:";
+
+/// The fluid of a list entry, when it is one.
+pub(crate) fn entry_fluid(components: &str) -> Option<&str> {
+    components.strip_prefix(FLUID)
 }
 
 #[derive(Default)]
@@ -147,6 +165,9 @@ pub(crate) struct Jei {
     pub plus_states: HashMap<String, crate::api::TransferState>,
     /// The item list JEI draws beside the screen (`list`), as laid out this frame; None with no list shown.
     pub list: Option<crate::list::Layout>,
+    /// The list's page as last drawn (`list::draw`), and the generation of `listed` it was drawn from.
+    pub list_cache: Option<crate::list::PageCache>,
+    pub listed_gen: u64,
     /// The item list's page.
     pub list_page: usize,
     /// Whether the list's search box has the keyboard.
@@ -189,6 +210,19 @@ pub(crate) struct Jei {
     pub wants_index: bool,
     /// The screen's extra areas this frame, asked once before the screen (`screen_render_pre`).
     pub frame_areas: Vec<[f32; 4]>,
+    /// Hidden ingredients (`hidden`): an item and its components, or None for every stack of it; and edit mode.
+    pub hidden: Vec<(ItemKey, Option<String>)>,
+    pub hidden_loaded: bool,
+    pub edit_mode: bool,
+    /// The options (`options`): cheat mode, the bookmark bar hidden, the panel open, the file read.
+    pub cheat_mode: bool,
+    pub hide_bookmarks: bool,
+    /// The item list hidden (Ctrl+O, or the options).
+    pub hide_list: bool,
+    pub options_open: bool,
+    pub options_loaded: bool,
+    /// Each item's creative tabs, by their names in lower case, for `%` searches.
+    pub item_tabs: std::collections::HashMap<ItemKey, Vec<String>>,
     /// GuideME's guide was open last frame (the list, drawn before the screen, stays off it).
     pub guide_open: bool,
 }
