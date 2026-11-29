@@ -948,14 +948,20 @@ impl Hooks for Mod {
             }
             // Ctrl+C over an item (the list, a recipe slot, a bookmark): its name to the clipboard.
             if ctrl && !j.search_focus && event.key == "key.keyboard.c" {
-                let item = match j.target_at(at) {
-                    Some(state::Target::Stack(k)) | Some(state::Target::Sub(k, _)) => Some(k),
-                    Some(state::Target::Bookmark(i)) => j.bookmarks.get(i).copied(),
+                let stack = match j.target_at(at) {
+                    Some(state::Target::Stack(k)) => Some(ItemStack::of(k)),
+                    Some(state::Target::Sub(k, c)) => Some(api::stack_with(k, 1, &c).unwrap_or_else(|| ItemStack::of(k))),
+                    Some(state::Target::Bookmark(i)) => j.bookmarks.get(i).map(|k| ItemStack::of(*k)),
                     _ => None,
                 };
-                if let Some(k) = item {
-                    let name = j.items.iter().position(|(e, _)| *e == k).and_then(|i| j.names.get(i)).and_then(|(n, _)| n.lines().last().map(str::to_owned));
-                    let name = name.unwrap_or_else(|| k.id(host).unwrap_or_default().to_string());
+                if let Some(stack) = stack {
+                    // The name as the item's tooltip shows it ("Potion of Swiftness"), else its id.
+                    let lines = ItemResource::of(&stack).tooltip(host, false, false).unwrap_or_default();
+                    let name = lines.into_iter().find_map(|e| match e {
+                        TooltipElement::Text(t, _) => Some(host.text_string(&t)),
+                        _ => None,
+                    });
+                    let name = name.filter(|n| !n.is_empty()).unwrap_or_else(|| stack.item().id(host).unwrap_or_default().to_string());
                     host.set_clipboard_text(&name);
                     return Flow::Cancel;
                 }
@@ -1062,6 +1068,7 @@ impl Hooks for Mod {
             j.close();
             j.dragging = None;
             j.list_press = None;
+            j.options_open = false;
             j.bar_rect = None;
             j.checks.clear();
         });

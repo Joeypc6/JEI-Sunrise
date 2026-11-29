@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.7 (unreleased)
+## 0.5.7 (2026-11-29)
 
 - Pinned to Sunrise Dev 2026-11-26 (ba1f24e). Bookmarks are a file in the game's `config/` folder (`Host::config_dir`). `/jei` commands run through client command executors. Give: in creative as before; out of creative, cheat mode asks the server with `/give`, which checks the player may.
 - The server sends its recipe types again (off since 0.5.3 for sunrise-org/sunrise#4060, fixed in this build): native mods' recipes that live only in their own data show in JEI.

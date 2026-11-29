@@ -82,7 +82,11 @@ pub(crate) fn draw(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawCont
         return;
     }
     let title = crate::tr(host, "jei.config.title", "JEI Options");
-    let h = 18.0 + OPTIONS.len() as f32 * ROW + 4.0;
+    // Each label wrapped to the panel's width (a narrow list on a big GUI scale cut them), one row per line.
+    let text_w = grid[2] - 20.0;
+    let labels: Vec<Vec<String>> =
+        OPTIONS.iter().map(|(_, key, english)| wrap(draw, &crate::tr(host, key, english), text_w)).collect();
+    let h = 18.0 + labels.iter().map(|l| l.len() as f32 * 10.0 + ROW - 10.0).sum::<f32>() + 4.0;
     let panel = [grid[0], grid[1], grid[2], h];
     draw.fill(panel, 0xF010_1010);
     draw.fill([panel[0], panel[1], panel[2], 1.0], 0xFF80_8080);
@@ -90,22 +94,45 @@ pub(crate) fn draw(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawCont
     draw.text(&title, [panel[0] + 4.0, panel[1] + 4.0], 0xFFFF_FFFF, true);
     // The panel takes the clicks over it (nothing under it is a target while it is open).
     jei.targets.retain(|(r, t)| !matches!(t, Target::Stack(_) | Target::Sub(..) | Target::Fluid(..)) || !crate::extra_areas::overlaps(*r, panel));
-    for (i, (_, key, english)) in OPTIONS.iter().enumerate() {
-        let y = panel[1] + 18.0 + i as f32 * ROW;
-        let row = [panel[0] + 2.0, y - 1.0, panel[2] - 4.0, ROW - 1.0];
+    let mut y = panel[1] + 18.0;
+    for (i, lines) in labels.iter().enumerate() {
+        let height = lines.len() as f32 * 10.0 + ROW - 10.0;
+        let row = [panel[0] + 2.0, y - 1.0, panel[2] - 4.0, height - 1.0];
         if inside(row, mouse) {
             draw.fill(row, 0x40FF_FFFF);
         }
         // A check box: a frame, filled when the option is on.
         draw.fill([row[0] + 2.0, y + 1.0, 9.0, 9.0], 0xFFA0_A0A0);
         draw.fill([row[0] + 3.0, y + 2.0, 7.0, 7.0], if get(jei, i) { 0xFF40_C040 } else { 0xFF20_2020 });
-        let mut label = crate::tr(host, key, english);
-        while !label.is_empty() && draw.text_width(&label) > row[2] - 16.0 {
-            label.pop();
+        for (n, line) in lines.iter().enumerate() {
+            draw.text(line, [row[0] + 14.0, y + 2.0 + n as f32 * 10.0], 0xFFE0_E0E0, false);
         }
-        draw.text(&label, [row[0] + 14.0, y + 2.0], 0xFFE0_E0E0, false);
         jei.targets.push((row, Target::ListOption(i)));
+        y += height;
     }
+}
+
+/// `text` in lines no wider than `width`, broken at spaces (a word wider than the line is cut).
+fn wrap(draw: &mut dyn DrawContext, text: &str, width: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split(' ') {
+        let candidate = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+        if draw.text_width(&candidate) <= width || line.is_empty() {
+            line = candidate;
+        } else {
+            lines.push(std::mem::replace(&mut line, word.to_owned()));
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    for l in &mut lines {
+        while l.chars().count() > 1 && draw.text_width(l) > width {
+            l.pop();
+        }
+    }
+    lines
 }
 
 /// A press on the button or an option row: true when taken.

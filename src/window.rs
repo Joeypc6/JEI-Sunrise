@@ -553,6 +553,10 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
     for (item, p) in &card.icons {
         draw.item(*item, [x + p[0], y + p[1]], 16.0);
     }
+    // The arrow under the animations: a furnace's fill (`animations`) draws over it, as Java JEI's does.
+    if let Some(a) = card.arrow {
+        recipe_arrow(draw, [x + a[0] + 1.0, y + a[1]]);
+    }
     for (sprite, uv, p, period) in &card.animated {
         let shown = ((jei.millis % *period as u64) as f32 / *period as f32 * uv[2]).floor();
         if shown > 0.0 {
@@ -588,9 +592,6 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
     }
     for (sprite, uv, p) in &card.sprites {
         draw.sprite(sprite, *uv, [x + p[0], y + p[1], uv[2], uv[3]], None);
-    }
-    if let Some(a) = card.arrow {
-        recipe_arrow(draw, [x + a[0] + 1.0, y + a[1]]);
     }
     if card.shapeless {
         let ix = x + card.size[0] - 6.0;

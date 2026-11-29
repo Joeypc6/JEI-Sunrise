@@ -20,8 +20,15 @@ pub(crate) fn ensure_names(jei: &mut Jei, host: &dyn ClientHost) {
             }
             // A subtype's own tooltip (Potion of Swiftness, Sharpness V), so its name and effects are searchable.
             let stack = crate::api::stack_with(*k, 1, components).unwrap_or_else(|| ItemStack::of(*k));
-            let lines = ItemResource::of(&stack).tooltip(host, false, false).unwrap_or_default();
+            // As the list's tooltips (creative). The mod's name is the blue italic line (other mods' lines can
+            // follow it: Ender IO's fuel details); it goes last, on a line of its own, for `@`.
+            let lines = ItemResource::of(&stack).tooltip(host, false, true).unwrap_or_default();
+            let mut mod_line = String::new();
             let mut text = lines.into_iter().filter_map(|e| match e {
+                TooltipElement::Text(t, _) if is_mod_line(&t) => {
+                    mod_line = host.text_string(&t);
+                    None
+                }
                 TooltipElement::Text(t, _) => Some(host.text_string(&t)),
                 _ => None,
             });
@@ -30,10 +37,18 @@ pub(crate) fn ensure_names(jei: &mut Jei, host: &dyn ClientHost) {
             if let Some(extra) = jei.extra_names.get(&(*k, components.clone())) {
                 name = joined_name(&name, extra);
             }
-            let tip = text.collect::<Vec<_>>().join(" ").to_lowercase();
+            let rest = text.collect::<Vec<_>>().join(" ");
+            let tip = format!("{rest}\n{mod_line}").to_lowercase();
             (name, tip)
         })
         .collect();
+}
+
+/// The game's mod-name line in a tooltip: blue and italic (on the line or its first part).
+fn is_mod_line(t: &Text) -> bool {
+    let styled = |color: Option<&str>, italic: Option<bool>| color == Some("blue") && italic == Some(true);
+    styled(t.style.color.as_deref(), t.style.italic)
+        || t.children.first().is_some_and(|c| styled(c.style.color.as_deref(), c.style.italic))
 }
 
 /// The name the search matches: the tooltip's and a mod's own, apart (no word runs across the two).
