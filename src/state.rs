@@ -113,6 +113,8 @@ pub(crate) enum Target {
     /// The options button beside the search box, and an option's row in its panel (`options`).
     ListOptions,
     ListOption(usize),
+    /// A recipe card's arrow: the bookmark key there bookmarks the recipe (by `Jei::cards` index).
+    Card(usize),
 }
 
 /// A list entry that is a fluid, not an item: its components field is this marker and the fluid's id
@@ -122,6 +124,62 @@ pub(crate) const FLUID: &str = "\u{0}fluid:";
 /// The fluid of a list entry, when it is one.
 pub(crate) fn entry_fluid(components: &str) -> Option<&str> {
     components.strip_prefix(FLUID)
+}
+
+
+/// A fluid bookmark's recipe column: `fluid:<fluid id>` (see `Jei::toggle_fluid_bookmark`).
+pub(crate) const FLUID_BOOKMARK: &str = "fluid:";
+/// The most searches the history keeps (Java JEI's `TextHistory`).
+const HISTORY_MAX: usize = 100;
+
+/// `text` as the newest search in `history` (moved there when it was already in it); blank text is left out.
+fn remember(history: &mut Vec<String>, text: &str) {
+    let text = text.trim();
+    if text.is_empty() {
+        return;
+    }
+    history.retain(|h| h != text);
+    history.push(text.to_owned());
+    if history.len() > HISTORY_MAX {
+        history.remove(0);
+    }
+}
+
+/// The search Up (`older`) or Down shows from `current`: Up from a new search is the newest, Down past the newest an
+/// empty box; None when there is nowhere to go.
+fn history_step(history: &[String], current: &str, older: bool) -> Option<String> {
+    let at = history.iter().position(|h| h == current.trim());
+    match (at, older) {
+        (None, true) => history.last().cloned(),
+        (Some(i), true) => i.checked_sub(1).map(|i| history[i].clone()),
+        (Some(i), false) => Some(history.get(i + 1).cloned().unwrap_or_default()),
+        (None, false) => None,
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+
+    #[test]
+    fn search_history_steps_back_and_forth_like_java_jei() {
+        let mut h = Vec::new();
+        for t in ["iron", " ", "gold", "iron"] {
+            remember(&mut h, t);
+        }
+        assert_eq!(h, vec!["gold".to_owned(), "iron".to_owned()]);
+        assert_eq!(history_step(&h, "dia", true).as_deref(), Some("iron"));
+        assert_eq!(history_step(&h, "iron", true).as_deref(), Some("gold"));
+        assert_eq!(history_step(&h, "gold", true), None);
+        assert_eq!(history_step(&h, "gold", false).as_deref(), Some("iron"));
+        assert_eq!(history_step(&h, "iron", false).as_deref(), Some(""));
+        assert_eq!(history_step(&h, "dia", false), None);
+        for n in 0..150 {
+            remember(&mut h, &n.to_string());
+        }
+        assert_eq!(h.len(), HISTORY_MAX);
+        assert_eq!(h.last().map(String::as_str), Some("149"));
+    }
 }
 
 #[derive(Default)]
@@ -154,6 +212,9 @@ pub(crate) struct Jei {
     pub window: Option<Window>,
     pub history: Vec<Window>,
     pub bookmarks: Vec<ItemKey>,
+    /// Each bookmark's recipe id, by index with `bookmarks` (empty: an item bookmark; else a recipe bookmark shown
+    /// by its output, which opens that one recipe).
+    pub bookmark_recipes: Vec<String>,
     pub bookmarks_loaded: bool,
     pub show_bar: bool,
     pub actions: Vec<Action>,
@@ -172,6 +233,11 @@ pub(crate) struct Jei {
     pub list_page: usize,
     /// Whether the list's search box has the keyboard.
     pub search_focus: bool,
+    /// Past searches, oldest first (Java JEI's search history: Up and Down in the search box), at most
+    /// `HISTORY_MAX`; for this game session only, as Java JEI's.
+    pub(crate) search_history: Vec<String>,
+    /// How many aliases (`api::register_alias`) the search names were made with.
+    pub(crate) alias_count: usize,
     /// The targets drawn last frame, front last.
     pub targets: Vec<([f32; 4], Target)>,
     /// The recipe slots drawn last frame (the wheel steps through their alternatives). // jeiA
@@ -219,6 +285,16 @@ pub(crate) struct Jei {
     pub hide_bookmarks: bool,
     /// The item list hidden (Ctrl+O, or the options).
     pub hide_list: bool,
+    /// New bookmarks go to the front of the bar (option `bookmarks_front`).
+    pub(crate) bookmarks_front: bool,
+    /// Plain search terms also match mod names, tooltips, ids (the `search_*_plain` options).
+    pub(crate) search_mod_plain: bool,
+    pub(crate) search_tooltip_plain: bool,
+    pub(crate) search_id_plain: bool,
+    /// The search box centred under the screen (option `center_search`).
+    pub(crate) center_search: bool,
+    /// R and U on a bucket look up its fluid (option `lookup_fluid`).
+    pub(crate) lookup_fluid: bool,
     pub options_open: bool,
     pub options_loaded: bool,
     /// Each item's creative tabs, by their names in lower case, for `%` searches.
@@ -240,6 +316,26 @@ pub(crate) fn inside(r: [f32; 4], at: [f32; 2]) -> bool {
 
 impl Jei {
     /// A new search: the list shows its first page of matches (made again on the next frame, `Action::Panel`).
+    /// The fluid the list's fluid entry for bucket `item` stands for, when it has one.
+    pub(crate) fn fluid_of(&self, item: ItemKey) -> Option<String> {
+        self.items.iter().find_map(|(k, c)| if *k == item { entry_fluid(c).map(str::to_owned) } else { None })
+    }
+
+    /// The search box loses focus; its text, when there is any, joins the search history.
+    pub(crate) fn leave_search(&mut self) {
+        if std::mem::take(&mut self.search_focus) {
+            remember(&mut self.search_history, &self.search);
+        }
+    }
+
+    /// Up (`older`) or Down in the search box: the search before or after the current one in the history.
+    pub(crate) fn search_history_step(&mut self, older: bool) {
+        if let Some(text) = history_step(&self.search_history, &self.search, older) {
+            self.search_all = false;
+            self.set_search(text);
+        }
+    }
+
     pub(crate) fn set_search(&mut self, text: String) {
         if self.search != text {
             self.search = text;
@@ -271,9 +367,11 @@ impl Jei {
             None => tabs.push((cat, vec![card])),
         };
         match &focus {
-            Focus::Category(cat) => {
-                for (i, c) in self.cards.iter().enumerate().filter(|(_, c)| c.category == *cat) {
-                    push(c.category, i);
+            Focus::Category(cats) => {
+                for &cat in cats {
+                    for (i, c) in self.cards.iter().enumerate().filter(|(_, c)| c.category == cat) {
+                        push(c.category, i);
+                    }
                 }
             }
             Focus::Item(item) => {
@@ -327,6 +425,11 @@ impl Jei {
                     }
                 }
             }
+            Focus::Recipe(id) => {
+                for (i, c) in self.cards.iter().enumerate().filter(|(_, c)| !id.is_empty() && c.recipe == *id) {
+                    push(c.category, i);
+                }
+            }
         }
         // Categories in their own order (vanilla's first), as JEI sorts its tabs.
         // U on a station shows its own categories first, as JEI's catalyst lookup does.
@@ -339,6 +442,12 @@ impl Jei {
     }
 
     /// Opens the window on a focus; the one open now goes on the history (Backspace).
+    /// A station's click area (`clickable`): its categories that are here, in order, as one window.
+    pub(crate) fn open_categories(&mut self, ids: &[&str]) -> bool {
+        let cats: Vec<usize> = ids.iter().filter_map(|id| self.categories.iter().position(|c| c.id == *id)).collect();
+        !cats.is_empty() && self.open(Focus::Category(cats), false)
+    }
+
     pub(crate) fn open(&mut self, focus: Focus, uses: bool) -> bool {
         let Some(w) = self.window_for(focus, uses) else { return false };
         if let Some(old) = self.window.take() {
@@ -358,10 +467,14 @@ impl Jei {
     pub(crate) fn reopen_after_rebuild(&mut self, old: &[Category]) {
         let again = |j: &Jei, w: &Window| -> Option<Window> {
             let focus = match &w.focus {
-                Focus::Category(c) => {
-                    let id = &old.get(*c)?.id;
-                    Focus::Category(j.categories.iter().position(|n| n.id == *id)?)
-                }
+                Focus::Category(cats) => Focus::Category(
+                    cats.iter()
+                        .filter_map(|c| {
+                            let id = &old.get(*c)?.id;
+                            j.categories.iter().position(|n| n.id == *id)
+                        })
+                        .collect(),
+                ),
                 f => f.clone(),
             };
             let mut n = j.window_for(focus, w.uses)?;
@@ -422,13 +535,65 @@ impl Jei {
     }
 
     pub(crate) fn toggle_bookmark(&mut self, item: ItemKey) {
-        match self.bookmarks.iter().position(|b| *b == item) {
-            Some(i) => {
-                self.bookmarks.remove(i);
+        self.toggle_bookmark_of(item, "");
+    }
+
+    /// A bookmark of `item` for recipe `recipe` (empty: the item itself) added, or taken away when there.
+    pub(crate) fn toggle_bookmark_of(&mut self, item: ItemKey, recipe: &str) {
+        self.bookmark_recipes.resize(self.bookmarks.len(), String::new());
+        match (0..self.bookmarks.len()).find(|&i| self.bookmarks[i] == item && self.bookmark_recipes[i] == recipe) {
+            Some(i) => self.remove_bookmark(i),
+            None if self.bookmarks_front => {
+                self.bookmarks.insert(0, item);
+                self.bookmark_recipes.insert(0, recipe.to_owned());
             }
-            None => self.bookmarks.push(item),
+            None => {
+                self.bookmarks.push(item);
+                self.bookmark_recipes.push(recipe.to_owned());
+            }
         }
         self.actions.push(Action::SaveBookmarks);
+    }
+
+    /// A bookmark of fluid `fluid` added, or taken away when there (Java JEI bookmarks any ingredient). It is kept as
+    /// a bucket with `fluid:<id>` in the recipe column, so the file and the bar's order code need nothing new.
+    pub(crate) fn toggle_fluid_bookmark(&mut self, fluid: &str) {
+        let Some(key) = self.ids.get("minecraft:bucket").or_else(|| self.ids.values().next()).copied() else { return };
+        self.toggle_bookmark_of(key, &format!("{FLUID_BOOKMARK}{fluid}"));
+    }
+
+    /// The fluid of bookmark `i`, when it is a fluid bookmark.
+    pub(crate) fn bookmark_fluid(&self, i: usize) -> Option<&str> {
+        self.bookmark_recipes.get(i)?.strip_prefix(FLUID_BOOKMARK)
+    }
+
+    /// Bookmark `i` taken away (its recipe with it).
+    pub(crate) fn remove_bookmark(&mut self, i: usize) {
+        self.bookmark_recipes.resize(self.bookmarks.len(), String::new());
+        if i < self.bookmarks.len() {
+            self.bookmarks.remove(i);
+            self.bookmark_recipes.remove(i);
+        }
+    }
+
+    /// What bookmark `i` opens: its recipe, or its item.
+    pub(crate) fn bookmark_focus(&self, i: usize) -> Option<Focus> {
+        let item = *self.bookmarks.get(i)?;
+        if let Some(fluid) = self.bookmark_fluid(i) {
+            return Some(Focus::Fluid(fluid.to_owned()));
+        }
+        Some(match self.bookmark_recipes.get(i).filter(|r| !r.is_empty()) {
+            Some(r) => Focus::Recipe(r.clone()),
+            None => Focus::Item(item),
+        })
+    }
+
+    /// The recipe bookmark for card `card`: its first output's item and the recipe's id. None for a card with no
+    /// recipe id (a generated card: fuel, composting) or no output.
+    pub(crate) fn recipe_bookmark_of(&self, card: usize) -> Option<(ItemKey, String)> {
+        let c = self.cards.get(card).filter(|c| !c.recipe.is_empty())?;
+        let out = c.slots.iter().find(|s| s.role == crate::view::Role::Output).and_then(|s| s.stacks.first())?.0;
+        Some((out, c.recipe.clone()))
     }
 }
 
@@ -532,5 +697,28 @@ mod show_tests {
         j.cards = Vec::new();
         j.reopen_after_rebuild(&old);
         assert!(j.window.is_none());
+    }
+}
+
+#[cfg(test)]
+mod bookmark_tests {
+    use super::*;
+
+    fn k(n: u32) -> ItemKey {
+        mod_api::__private::parts_installation::item_key(n)
+    }
+
+    #[test]
+    fn a_recipe_bookmark_is_apart_from_its_items_and_opens_that_recipe() {
+        let mut j = Jei::default();
+        j.toggle_bookmark(k(1));
+        j.toggle_bookmark_of(k(1), "minecraft:iron_ingot_from_nuggets");
+        assert_eq!(j.bookmarks.len(), 2);
+        assert!(matches!(j.bookmark_focus(0), Some(Focus::Item(_))));
+        assert!(matches!(j.bookmark_focus(1), Some(Focus::Recipe(ref r)) if r == "minecraft:iron_ingot_from_nuggets"));
+        j.toggle_bookmark_of(k(1), "minecraft:iron_ingot_from_nuggets");
+        assert_eq!((j.bookmarks.len(), j.bookmark_recipes.len()), (1, 1));
+        j.remove_bookmark(0);
+        assert!(j.bookmarks.is_empty() && j.bookmark_recipes.is_empty());
     }
 }

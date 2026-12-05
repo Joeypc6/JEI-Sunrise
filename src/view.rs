@@ -175,6 +175,8 @@ pub(crate) enum Focus {
     /// A stack of an item with a registered subtype (`api::register_subtype`): the item, the component, its value.
     Sub(ItemKey, String, String),
     Fluid(String),
-    /// Every recipe of a category (U on a catalyst, a click on a tab's icon).
-    Category(usize),
+    /// One recipe, by its id (a recipe bookmark).
+    Recipe(String),
+    /// Every recipe of these categories, in this tab order (a click on a tab's icon or on a station's arrow).
+    Category(Vec<usize>),
 }

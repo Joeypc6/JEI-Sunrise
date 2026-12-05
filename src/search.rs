@@ -10,6 +10,12 @@ pub(crate) fn ensure_names(jei: &mut Jei, host: &dyn ClientHost) {
     if jei.names.len() == jei.items.len() {
         return;
     }
+    // Mods' aliases (`api::register_alias`), in the player's language, by item.
+    let mut aliases: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    for (item, alias) in crate::api::with(|r| r.aliases.clone()) {
+        let text = host.translate(&alias).unwrap_or(alias).to_lowercase();
+        aliases.entry(item).or_default().push(text);
+    }
     jei.names = jei
         .items
         .iter()
@@ -36,6 +42,9 @@ pub(crate) fn ensure_names(jei: &mut Jei, host: &dyn ClientHost) {
             // A mod's name for its extra stack (`api::ExtraStack::name`): "cable facade - stone".
             if let Some(extra) = jei.extra_names.get(&(*k, components.clone())) {
                 name = joined_name(&name, extra);
+            }
+            for alias in k.id(host).and_then(|id| aliases.get(id)).into_iter().flatten() {
+                name = joined_name(&name, alias);
             }
             let rest = text.collect::<Vec<_>>().join(" ");
             let tip = format!("{rest}\n{mod_line}").to_lowercase();
@@ -117,6 +126,16 @@ pub(crate) fn tag_items(host: &dyn Host, name: &str) -> Vec<ItemKey> {
     out
 }
 
+/// A plain term (no prefix) matching as `@`, `$` or `&` would, where the options say so (Java JEI's search modes).
+fn plain_hits(jei: &Jei, t: &str, id: &str, name: &str, tip: &str) -> bool {
+    if t.starts_with(['@', '#', '$', '&', '%', '^']) {
+        return false;
+    }
+    [(jei.search_mod_plain, '@'), (jei.search_tooltip_plain, '$'), (jei.search_id_plain, '&')]
+        .iter()
+        .any(|(on, p)| *on && term_hits(&format!("{p}{t}"), id, name, tip, false))
+}
+
 /// The entries the query matches, in list order.
 pub(crate) fn filter(jei: &Jei, host: &dyn Host, query: &str) -> Vec<(ItemKey, String)> {
     let query = query.trim().to_lowercase();
@@ -155,7 +174,10 @@ pub(crate) fn filter(jei: &Jei, host: &dyn Host, query: &str) -> Vec<(ItemKey, S
                     // `%` the creative tabs the item is in, by their names (Java JEI's `%`).
                     let hit = match t.strip_prefix('%') {
                         Some(tab) => jei.item_tabs.get(k).is_some_and(|ts| ts.iter().any(|n| n.contains(tab))),
-                        None => term_hits(t, id, name, tip, t.starts_with('#') && tag.contains(k)),
+                        None => {
+                            term_hits(t, id, name, tip, t.starts_with('#') && tag.contains(k))
+                                || plain_hits(jei, t, id, name, tip)
+                        }
                     };
                     hit != neg
                 })
@@ -183,5 +205,10 @@ mod tests {
         assert!(term_hits("&facade", "ae2:facade", &name, "", false));
         assert!(term_hits("$log", "ae2:facade", &name, "oak log", false));
         assert!(term_hits("#planks", "ae2:facade", &name, "", true));
+        // An alias (`api::register_alias`) is searched as a name, its words kept apart from the tooltip's.
+        let aliased = joined_name("flint and steel", "lighter");
+        assert!(term_hits("lighter", "minecraft:flint_and_steel", &aliased, "", false));
+        assert!(term_hits("flint", "minecraft:flint_and_steel", &aliased, "", false));
+        assert!(!term_hits("lighterflint", "minecraft:flint_and_steel", &aliased, "", false));
     }
 }

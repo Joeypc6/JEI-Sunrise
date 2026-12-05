@@ -39,6 +39,7 @@ pub(crate) const CATEGORIES: &[(&str, &str, &str, &[&str])] = &[
     ("minecraft:brewing", "jei.category.brewing", "minecraft:brewing_stand", &[]),
     ("minecraft:compostable", "jei.category.compostable", "minecraft:composter", &[]),
     ("minecraft:anvil", "jei.category.anvil", "minecraft:anvil", &[]),
+    ("minecraft:grindstone", "jei.category.grindstone", "minecraft:grindstone", &[]),
 ];
 
 /// More stations for a vanilla category: a campfire's soul twin, the crafter.
@@ -138,6 +139,9 @@ pub(crate) fn cards(cx: &Ctx<'_>) -> Vec<Card> {
         }
         if *category == "minecraft:anvil" {
             out.extend(anvil_cards(cx, index));
+        }
+        if *category == "minecraft:grindstone" {
+            out.extend(grindstone_cards(cx, index));
         }
     }
     out
@@ -261,6 +265,93 @@ fn anvil_cards(cx: &Ctx<'_>, index: usize) -> Vec<Card> {
         }
     }
     out
+}
+
+/// The experience a grindstone gives back for enchantments whose minimum costs add up to `cost`
+/// (`GrindstoneMenu.getExperienceFromItem`): half of it rounded up, plus a random part below that half.
+fn grindstone_xp(cost: i32) -> (i32, i32) {
+    if cost <= 0 {
+        return (0, 0);
+    }
+    let half = (cost + 1) / 2;
+    (half, half * 2 - 1)
+}
+
+/// Grindstone recipes (Java JEI's `GrindstoneRecipeMaker`): an enchanted item or book with its non-curse
+/// enchantments taken off, with the experience it gives, and two worn items of a kind made into one.
+fn grindstone_cards(cx: &Ctx<'_>, index: usize) -> Vec<Card> {
+    let items = items_by_id(cx);
+    let mut out = Vec::new();
+    let card = |xp: Option<(i32, i32)>| {
+        let mut c = Card::new(index, [125.0, if xp.is_some() { 28.0 } else { 18.0 }], "");
+        if xp.is_none() {
+            c.texts.push(([37.0, 5.0], "+".to_owned(), 0xFF80_8080));
+        }
+        c.arrow = Some([73.0, 1.0]);
+        if let Some((lo, hi)) = xp.filter(|x| x.1 > 0) {
+            c.texts.push(([50.0, 19.0], format!("\u{2}jei.category.grindstone.experience\u{3}{lo}\u{3}{hi}"), 0xFF80_FF20));
+        }
+        c
+    };
+    // Disenchanting: per item and enchantment, the levels step through together in the input and the experience.
+    let enchantments: Vec<_> = cx.host.enchantments().into_iter().filter(|e| !e.curse && e.max_level > 0).collect();
+    let book = cx.key("minecraft:enchanted_book");
+    let plain_book = cx.key("minecraft:book");
+    for (_, item) in &items {
+        let is_book = Some(*item) == book;
+        for e in &enchantments {
+            if !is_book && !cx.host.enchantment_supports(&e.id, *item) {
+                continue;
+            }
+            let levels: Vec<u32> = (1..=e.max_level).collect();
+            let cost = |l: u32| cx.host.enchantment_min_cost(&e.id, l).unwrap_or(0);
+            let xp = (grindstone_xp(cost(1)).0, grindstone_xp(cost(e.max_level)).1);
+            let id = mod_api::serde_json::Value::String(e.id.clone());
+            let mut c = card(Some(xp));
+            c.slot([1.0, 1.0], Role::Input, levels.iter().map(|_| (*item, 1)).collect());
+            if let Some(s) = c.slots.last_mut() {
+                s.components = if is_book {
+                    levels.iter().map(|l| crate::subtypes::book_json(&e.id, *l)).collect()
+                } else {
+                    levels.iter().map(|l| format!("{{\"minecraft:enchantments\":{{{id}:{l}}}}}")).collect()
+                };
+            }
+            let result = if is_book { plain_book.unwrap_or(*item) } else { *item };
+            c.slot([108.0, 1.0], Role::Output, vec![(result, 1)]);
+            out.push(c);
+        }
+    }
+    // Repairing: two worn items of a kind, both durabilities plus 5% of the maximum (enchantments go).
+    let damage = |d: u32| format!("{{\"minecraft:damage\":{d}}}");
+    for (_, item) in &items {
+        let Some(max) = cx.host.max_damage(*item).filter(|m| *m > 1) else { continue };
+        let worn = max * 3 / 4;
+        let mut c = card(None);
+        for x in [1.0, 50.0] {
+            c.slot([x, 1.0], Role::Input, vec![(*item, 1)]);
+            if let Some(s) = c.slots.last_mut() {
+                s.components = vec![damage(worn)];
+            }
+        }
+        let left = (max.saturating_sub(worn) * 2 + max / 20).min(max);
+        c.slot([108.0, 1.0], Role::Output, vec![(*item, 1)]);
+        if let Some(s) = c.slots.last_mut() {
+            s.components = vec![damage(max - left)];
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod grindstone_tests {
+    #[test]
+    fn grindstone_experience_is_half_the_cost_rounded_up_to_just_under_twice_that() {
+        assert_eq!(super::grindstone_xp(0), (0, 0));
+        assert_eq!(super::grindstone_xp(1), (1, 1));
+        assert_eq!(super::grindstone_xp(5), (3, 5));
+        assert_eq!(super::grindstone_xp(10), (5, 9));
+    }
 }
 
 const STEP: f32 = 18.0;

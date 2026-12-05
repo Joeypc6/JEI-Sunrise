@@ -7,6 +7,11 @@
 //! - Edit mode: hidden items are listed on red and Ctrl-click hides or shows one (`hidden`, `/jei edit`).
 //! - Bookmarks: show the bookmark bar.
 //! - Item list: show JEI's item list (Ctrl+O toggles it, as Java JEI's overlay toggle).
+//! - New bookmarks first: a new bookmark goes to the front of the bar (Java JEI's `addBookmarksToFront`).
+//! - Search bar under the screen: Java JEI's `centerSearch`.
+//! - R and U on a bucket show its fluid: Java JEI's `lookupFluidContents`.
+//! - Plain search also matches mod names, tooltips or ids (Java JEI's search modes `ENABLED` against
+//!   `REQUIRE_PREFIX` for `@`, `$` and `&`).
 
 use crate::state::{Jei, Target, inside};
 use mod_api::*;
@@ -15,11 +20,17 @@ const FILE: &str = "jei/options.txt";
 const ROW: f32 = 14.0;
 
 /// The options, in the panel's order: (name in the file, translation key, English).
-pub(crate) const OPTIONS: [(&str, &str, &str); 4] = [
+pub(crate) const OPTIONS: [(&str, &str, &str); 10] = [
     ("cheat_mode", "jei.config.cheat", "Cheat mode: a click gives the item"),
     ("edit_mode", "jei.config.edit", "Edit mode: Ctrl-click hides an item"),
     ("bookmarks", "jei.config.bookmarks", "Show bookmarks"),
-    ("item_list", "jei.config.list", "Show the item list (Ctrl+O)"),
+    ("item_list", "jei.config.list", "Show the item list (Ctrl+O by default)"),
+    ("bookmarks_front", "jei.config.bookmarksFront", "Add new bookmarks to the front"),
+    ("search_mod_plain", "jei.config.searchMod", "Search mod names without @"),
+    ("search_tooltip_plain", "jei.config.searchTooltip", "Search tooltips without $"),
+    ("search_id_plain", "jei.config.searchId", "Search ids without &"),
+    ("center_search", "jei.config.centerSearch", "Search bar under the screen"),
+    ("lookup_fluid", "jei.config.lookupFluid", "R and U on a bucket show its fluid"),
 ];
 
 /// The value of option `i` in `jei`.
@@ -28,7 +39,13 @@ pub(crate) fn get(jei: &Jei, i: usize) -> bool {
         0 => jei.cheat_mode,
         1 => jei.edit_mode,
         2 => !jei.hide_bookmarks,
-        _ => !jei.hide_list,
+        3 => !jei.hide_list,
+        4 => jei.bookmarks_front,
+        5 => jei.search_mod_plain,
+        6 => jei.search_tooltip_plain,
+        7 => jei.search_id_plain,
+        8 => jei.center_search,
+        _ => jei.lookup_fluid,
     }
 }
 
@@ -37,7 +54,13 @@ fn set(jei: &mut Jei, i: usize, on: bool) {
         0 => jei.cheat_mode = on,
         1 => jei.edit_mode = on,
         2 => jei.hide_bookmarks = !on,
-        _ => jei.hide_list = !on,
+        3 => jei.hide_list = !on,
+        4 => jei.bookmarks_front = on,
+        5 => jei.search_mod_plain = on,
+        6 => jei.search_tooltip_plain = on,
+        7 => jei.search_id_plain = on,
+        8 => jei.center_search = on,
+        _ => jei.lookup_fluid = on,
     }
 }
 
@@ -168,6 +191,7 @@ mod tests {
             assert_eq!(get(&j, i), !before);
         }
         assert!(j.cheat_mode && j.edit_mode && j.hide_bookmarks && j.hide_list);
+        assert!(j.bookmarks_front && j.search_mod_plain && j.search_tooltip_plain && j.search_id_plain);
         assert!(press(&mut j, &Target::ListOptions) && j.options_open);
     }
 }

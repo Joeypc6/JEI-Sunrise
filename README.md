@@ -5,14 +5,14 @@
 Just Enough Items (mezz, MIT; see `LICENSE`, `NOTICE`) as a native mod on Sunrise's mod API: Hooks only, no mixins,
 no `[[inject]]`, no game internals. It is a rewrite on Sunrise's own recipe-viewer APIs, not a copy of the Java mod.
 
-- **Mod id** `jei`, **version** 0.5.4.
-- **Game build:** pinned to the Sunrise Nightly of 2026-11-20, game commit
-  `94256510f74e6843754e0a93fd9e4da7e45b1056`, Minecraft 26.3. The launcher compiles the
-  mod against that build's prebuilt game; a newer Nightly needs a repinned release.
-- **Install:** in Sunrise's launcher, Mods › Add from GitHub with this repository, or put the release's
-  `jei-0.5.4.smod` in an instance's mods. Native code is not sandboxed: the launcher asks you to trust it.
-- **Optional:** `guideme` (the shared guide library), for W over items. JEI works without it.
-
+- **Mod ID**: `jei`, **version** 0.5.8-alpha.1.
+- **Game build:** Minecraft 26.3, Sunrise Dev `814d486` (`814d486a73389a36d02a4e5b1e04e43edd13a439`).
+- **Install:** on a Sunrise build without a built-in JEI. Dev `814d486` and older ship their own `jei`, and the game
+  refuses two mods with the same id; there, use the built-in one. Bookmarks from the built-in one come over by
+  themselves: see [docs/MIGRATION.md](docs/MIGRATION.md).
+- **Parity with Java JEI:** see [PARITY.md](PARITY.md).
+- **Optional integration**: GuideME opens guide pages with W over supported items. JEI's recipe and
+  ingredient views work independently.
 
 ## Screenshots
 

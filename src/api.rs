@@ -404,6 +404,12 @@ pub(crate) struct Registry {
     pub screen_transfers: Vec<(String, String, ScreenOpenFn, ScreenTransferFn)>,
     /// (mod menu, its "+" dry run): `register_transfer_state`.
     pub transfer_states: Vec<(String, TransferStateFn)>,
+    /// (item, alias or its translation key): more names plain search finds the item by (`register_alias`).
+    pub aliases: Vec<(String, String)>,
+    /// Stacks added to the item list while playing (`add_ingredients_at_runtime`), listed at its end.
+    pub runtime_added: Vec<ExtraStack>,
+    /// Stacks taken out of the item list while playing (`remove_ingredients_at_runtime`): (item, components).
+    pub runtime_removed: Vec<(String, String)>,
     pub version: u64,
 }
 
@@ -437,6 +443,18 @@ pub fn register_recipes(owner: &str, recipes: RecipesFn) {
         r.recipes.retain(|(o, _)| o != owner);
         r.recipes.push((owner.to_owned(), recipes));
         r.version += 1;
+    });
+}
+
+/// JEI's `IIngredientAliasRegistration.addAlias`: plain search finds `item` (`minecraft:flint_and_steel`) by `alias`
+/// as well as by its name. `alias` is a translation key (`mymod.alias.lighter`), shown in the player's language, or
+/// plain text when no translation has that key.
+pub fn register_alias(item: &str, alias: &str) {
+    with(|r| {
+        if !r.aliases.iter().any(|(i, a)| i == item && a == alias) {
+            r.aliases.push((item.to_owned(), alias.to_owned()));
+            r.version += 1;
+        }
     });
 }
 
@@ -605,8 +623,48 @@ pub(crate) fn place_extras<K: Copy + PartialEq>(mut items: Vec<(K, String)>, gro
 
 /// The extra stacks of every mod, made now: (anchor item id, stacks), in registration order.
 pub(crate) fn extras(host: &dyn ClientHost) -> Vec<(String, Vec<ExtraStack>)> {
-    let fns: Vec<(String, ExtrasFn)> = with(|r| r.extras.iter().map(|(_, a, f)| (a.clone(), *f)).collect());
-    fns.into_iter().map(|(a, f)| (a, f(host))).collect()
+    let (fns, added): (Vec<(String, ExtrasFn)>, Vec<ExtraStack>) =
+        with(|r| (r.extras.iter().map(|(_, a, f)| (a.clone(), *f)).collect(), r.runtime_added.clone()));
+    let mut out: Vec<(String, Vec<ExtraStack>)> = fns.into_iter().map(|(a, f)| (a, f(host))).collect();
+    if !added.is_empty() {
+        out.push((String::new(), added));
+    }
+    out
+}
+
+/// Java JEI's `IIngredientManager.addIngredientsAtRuntime`: `stacks` join the item list now, at its end, searched and
+/// clicked as any entry (a stack already listed is not listed twice). A stack taken out with
+/// [`remove_ingredients_at_runtime`] comes back. Client side; kept until the game closes.
+pub fn add_ingredients_at_runtime(stacks: &[ExtraStack]) {
+    with(|r| {
+        for s in stacks {
+            r.runtime_removed.retain(|(i, c)| !(i == &s.item && c == &s.components));
+            if !r.runtime_added.iter().any(|a| a.item == s.item && a.components == s.components) {
+                r.runtime_added.push(s.clone());
+            }
+        }
+        r.version += 1;
+    });
+}
+
+/// Java JEI's `IIngredientManager.removeIngredientsAtRuntime`: `stacks` (item and components; empty components for
+/// the plain stack) leave the item list now, edit mode included; their recipes stay. Client side; kept until the game
+/// closes or [`add_ingredients_at_runtime`] adds them back.
+pub fn remove_ingredients_at_runtime(stacks: &[ExtraStack]) {
+    with(|r| {
+        for s in stacks {
+            r.runtime_added.retain(|a| !(a.item == s.item && a.components == s.components));
+            if !r.runtime_removed.iter().any(|(i, c)| i == &s.item && c == &s.components) {
+                r.runtime_removed.push((s.item.clone(), s.components.clone()));
+            }
+        }
+        r.version += 1;
+    });
+}
+
+/// Whether a list entry was taken out with [`remove_ingredients_at_runtime`].
+pub(crate) fn runtime_removed(removed: &[(String, String)], id: &str, components: &str) -> bool {
+    removed.iter().any(|(i, c)| i == id && c == components)
 }
 
 /// JEI's key for an item's recipes or uses, for a mod screen that draws its own stacks (0.5.1): `Some(false)` when
@@ -917,6 +975,23 @@ mod tests {
 
     /// Extra stacks go right after their anchor's last entry, in order; no anchor (or none listed) puts them last;
     /// a stack already listed isn't listed again.
+    #[test]
+    fn runtime_ingredients_come_and_go() {
+        let stone = ExtraStack::new("minecraft:stone", "");
+        let named = ExtraStack::new("minecraft:paper", "{\"minecraft:custom_name\":\"x\"}");
+        add_ingredients_at_runtime(&[named.clone(), named.clone()]);
+        remove_ingredients_at_runtime(&[stone.clone()]);
+        let (added, removed) = with(|r| (r.runtime_added.clone(), r.runtime_removed.clone()));
+        assert!(added.iter().filter(|a| **a == named).count() == 1);
+        assert!(runtime_removed(&removed, "minecraft:stone", ""));
+        assert!(!runtime_removed(&removed, "minecraft:stone", "{\"a\":1}"));
+        remove_ingredients_at_runtime(&[named.clone()]);
+        add_ingredients_at_runtime(&[stone]);
+        let (added, removed) = with(|r| (r.runtime_added.clone(), r.runtime_removed.clone()));
+        assert!(!added.contains(&named) && runtime_removed(&removed, "minecraft:paper", &named.components));
+        assert!(!runtime_removed(&removed, "minecraft:stone", ""));
+    }
+
     #[test]
     fn extras_follow_their_anchor() {
         let items = vec![e(1, ""), e(2, ""), e(3, "{a}"), e(3, "{b}"), e(4, "")];

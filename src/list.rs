@@ -66,6 +66,13 @@ pub(crate) fn layout(screen: [f32; 4], gui: [f32; 2], areas: &[[f32; 4]]) -> Opt
     })
 }
 
+/// Java JEI's centred search bar (option `center_search`): the box at the bottom of the GUI, under the screen and as
+/// wide as it, the options button right of it.
+pub(crate) fn centered_search(screen: [f32; 4], gui: [f32; 2]) -> [f32; 4] {
+    let w = screen[2].max(60.0) - SEARCH - 2.0;
+    [(screen[0] + (screen[2] - w - SEARCH - 2.0) / 2.0).floor(), gui[1] - MARGIN - SEARCH, w, SEARCH]
+}
+
 /// The number of pages `count` items take in `per_page` cells (at least one).
 pub(crate) fn pages(count: usize, per_page: usize) -> usize {
     if per_page == 0 { 1 } else { count.div_ceil(per_page).max(1) }
@@ -97,11 +104,14 @@ pub(crate) fn draw(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawCont
         c.key.0 == (screen.rect, gui) && c.key.1 == areas && c.key.2 == jei.list_page && c.key.3 == jei.listed_gen
     });
     if !fresh {
-        let Some(l) = layout(screen.rect, gui, areas) else {
+        let Some(mut l) = layout(screen.rect, gui, areas) else {
             jei.list = None;
             jei.list_cache = None;
             return;
         };
+        if jei.center_search {
+            l.search = centered_search(screen.rect, gui);
+        }
         let per_page = l.cells.len();
         let pages = pages(jei.listed.len(), per_page);
         jei.list_page = jei.list_page.min(pages - 1);
@@ -206,11 +216,12 @@ pub(crate) fn draw(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawCont
 /// click on it clears it. Any other press takes the focus away.
 pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool, ctrl: bool) -> bool {
     let Some(l) = jei.list.clone() else {
-        jei.search_focus = false;
+        jei.leave_search();
         return false;
     };
-    if !inside(l.rect, at) {
-        jei.search_focus = false;
+    // A centred search box (and its options button) is outside the list's rect.
+    if !inside(l.rect, at) && !inside(l.search, at) && !inside(crate::options::button_rect(l.search), at) {
+        jei.leave_search();
         return false;
     }
     let pages = pages(jei.listed.len(), l.cells.len());
@@ -218,7 +229,7 @@ pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool, ctrl:
     if let Some(t) = &target
         && crate::options::press(jei, t)
     {
-        jei.search_focus = false;
+        jei.leave_search();
         return true;
     }
     match target {
@@ -253,7 +264,7 @@ pub(crate) fn press(jei: &mut Jei, at: [f32; 2], button: i32, shift: bool, ctrl:
         }
         _ => {}
     }
-    jei.search_focus = false;
+    jei.leave_search();
     true
 }
 
@@ -318,7 +329,10 @@ pub(crate) fn key(jei: &mut Jei, key: &str) -> bool {
         return false;
     }
     match key {
-        "key.keyboard.escape" | "key.keyboard.enter" | "key.keyboard.keypad.enter" => jei.search_focus = false,
+        "key.keyboard.escape" | "key.keyboard.enter" | "key.keyboard.keypad.enter" => jei.leave_search(),
+        // Java JEI's search history.
+        "key.keyboard.up" => jei.search_history_step(true),
+        "key.keyboard.down" => jei.search_history_step(false),
         "key.keyboard.backspace" => {
             let mut s = jei.search.clone();
             s.pop();
@@ -368,6 +382,14 @@ mod tests {
         assert!(!crate::extra_areas::overlaps(pushed.prev, tall));
         assert!(pushed.prev[0] < pushed.next[0]);
         assert_eq!(layout([0.0, 0.0, 440.0, 252.0], [448.0, 252.0], &[]), None);
+    }
+
+    #[test]
+    fn a_centred_search_box_sits_under_the_screen() {
+        let screen = [126.0, 40.0, 176.0, 166.0];
+        let s = centered_search(screen, [428.0, 252.0]);
+        assert!(s[0] >= screen[0] && s[0] + s[2] + s[3] + 2.0 <= screen[0] + screen[2] + 1.0);
+        assert!(s[1] >= screen[1] + screen[3]);
     }
 
     #[test]

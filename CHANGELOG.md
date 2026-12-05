@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.8-alpha.1 (2026-12-05)
+
+Built against Sunrise Dev `814d486`. Install it on a Sunrise build without a built-in JEI (sunrise#7998); see
+docs/MIGRATION.md.
+
+- The built-in JEI's bookmarks (items, recipes, fluids) come over by themselves the first time.
+- Recipes are ready as soon as a world is joined, and bookmarks no longer get lost when they load before the list.
+- New, as Java JEI: the Grindstone category; clicking a station's arrow (crafting table, furnaces, brewing stand,
+  anvil, smithing table, the inventory's 2x2 grid) shows its recipes; fluid bookmarks; search history (Up and Down in
+  the search box); Ctrl+F focuses the search box; Ctrl+O and Ctrl+F are rebindable in Options > Controls.
+- The item list in Java JEI's default order: Minecraft first, then each mod (by its id), each in creative-menu order,
+  its fluids after its items.
+- Options: add new bookmarks to the front; plain search can also match mod names, tooltips or ids; the search bar
+  centred under the screen; R and U on a bucket show its fluid.
+- Cheat mode tells a player without permission (below operator level 2, out of creative) instead of sending a /give.
+- For mods: `register_alias` (search aliases), `add_ingredients_at_runtime` / `remove_ingredients_at_runtime`.
+- JEI's text in Traditional Chinese, Ukrainian, Turkish, Dutch, Czech, Vietnamese, Swedish, Hungarian and Indonesian too (twenty
+  languages).
+- `/jei page next|prev|<n>` for scripted tests.
+
+- Recipe bookmarks, as Java JEI's: the bookmark key (A) over a recipe's arrow or "+" bookmarks that recipe. It shows
+  in the bookmark bar as its output with a gold corner and opens that one recipe; Shift-click takes it away.
+- Joining a world builds JEI's index once, when both the server's recipes and its sources (world generation, drops,
+  trades) are in, not once for each: one short pause at join instead of two. Opening a screen before they arrive
+  still shows the list at once.
+
 ## 0.5.7 (2026-11-29)
 
 - Pinned to Sunrise Dev 2026-11-26 (ba1f24e). Bookmarks are a file in the game's `config/` folder (`Host::config_dir`). `/jei` commands run through client command executors. Give: in creative as before; out of creative, cheat mode asks the server with `/give`, which checks the player may.

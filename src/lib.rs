@@ -7,7 +7,7 @@
 //! - "+" is the fork's recipe-viewer transfer (`transfer_recipe`), with its server-side dry run
 //!   (`transfer_recipe_check`) marking what is missing;
 //! - recipes come from `recipes_of_type`, items' names and tooltips from `item_resource_tooltip`, tags from `tags()`;
-//! - R, U and A are key mappings on Options > Controls (`register_key_mapping`), read with `mod_key`;
+//! - R, U, A, Ctrl+O and Ctrl+F are key mappings on Options > Controls (`register_key_mapping`), read with `mod_key`;
 //! - other mods add categories with files under `assets/<ns>/jei/` (a client reload listener reads them), so they
 //!   need no code of ours.
 //!
@@ -62,6 +62,7 @@ mod perf {
 mod sources;
 mod bookmarks;
 mod brewing;
+mod clickable;
 mod hidden;
 mod options;
 mod list;
@@ -101,6 +102,11 @@ fn bound(host: &dyn ClientHost, name: &str, default: &str) -> String {
 /// The key `owner`'s mapping `id` is bound to now. The mapping's handle is resolved on first use and again when the
 /// client's registration roster was replaced; None when no such mapping is registered.
 fn mod_key(host: &dyn ClientHost, owner: &str, id: &str) -> Option<String> {
+    mod_binding(host, owner, id).map(|(k, _)| k)
+}
+
+/// The key and modifiers `owner`'s mapping `id` is bound to now (see `mod_key`).
+fn mod_binding(host: &dyn ClientHost, owner: &str, id: &str) -> Option<(String, ClientModifiers)> {
     static HANDLES: std::sync::Mutex<Vec<(String, String, ModKeyMappingRef)>> = std::sync::Mutex::new(Vec::new());
     let mut handles = HANDLES.lock().unwrap_or_else(|e| e.into_inner());
     for _ in 0..2 {
@@ -113,7 +119,7 @@ fn mod_key(host: &dyn ClientHost, owner: &str, id: &str) -> Option<String> {
             }
         };
         match mapping.binding(host) {
-            Ok((k, _)) => return Some(k.to_owned()),
+            Ok((k, m)) => return Some((k.to_owned(), m)),
             Err(ModKeyRefusal::Stale) => handles.retain(|(o, i, _)| !(o == owner && i == id)),
             Err(_) => return None,
         }
@@ -138,6 +144,14 @@ pub(crate) fn key_act(host: &dyn ClientHost, key: &str) -> Option<KeyAct> {
     } else {
         None
     }
+}
+
+/// Whether `key` with the modifiers held now is our mapping `name` (`default` with Ctrl when not registered): the
+/// Ctrl+O and Ctrl+F of Java JEI, rebindable in Options > Controls.
+fn chord(host: &dyn ClientHost, key: &str, name: &str, default: &str) -> bool {
+    let (bound, m) = mod_binding(host, ID, name).unwrap_or_else(|| (default.to_owned(), ClientModifiers::new(2)));
+    let held = host.modifiers();
+    key == bound && held.control() == m.control() && held.shift() == m.shift() && held.alt() == m.alt()
 }
 
 /// GuideME's open key over an item: its page, when GuideME is installed and has one.
@@ -200,6 +214,11 @@ fn creative_focus(host: &dyn ClientHost, j: &state::Jei, at: [f32; 2]) -> Option
 }
 
 fn act_on(jei: &mut state::Jei, act: KeyAct, focus: Focus) {
+    // Java JEI's `lookupFluidContents`: R or U on a bucket of a fluid looks up the fluid.
+    let focus = match focus {
+        Focus::Item(item) if jei.lookup_fluid && act != KeyAct::Bookmark => jei.fluid_of(item).map_or(Focus::Item(item), Focus::Fluid),
+        f => f,
+    };
     match (act, focus) {
         (KeyAct::Recipes, f) => {
             jei.open(f, false);
@@ -208,6 +227,7 @@ fn act_on(jei: &mut state::Jei, act: KeyAct, focus: Focus) {
             jei.open(f, true);
         }
         (KeyAct::Bookmark, Focus::Item(item) | Focus::Sub(item, _, _)) => jei.toggle_bookmark(item),
+        (KeyAct::Bookmark, Focus::Fluid(fluid)) => jei.toggle_fluid_bookmark(&fluid),
         _ => {}
     }
 }
@@ -260,11 +280,26 @@ fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
     // (a creative catalog built, tags reloaded). No timers, and nothing on the frame path reads the recipes: an
     // idle frame is a few atomic loads and locks. (Counting every type's recipes on each check cost 40-110 ms on
     // Dev ba1f24e with ten mods; run every frame before 0.5.7, it took the game to 16 FPS.)
+    // The first index waits for the server's sources index (JEI's server half always sends it, a moment after the
+    // join's recipes): building on the recipes alone and again for the sources cost two ~100 ms hitches. It does not
+    // wait for `recipes_received`, which fires only when the server sends recipe types the client lacks (none in a
+    // world of vanilla and content mods): waiting for both left the index empty until a screen opened. A container
+    // screen that needs the list before the sources arrive (a server without JEI) gets it at once.
     let quick = (version, with(|j| j.received), CHANGES.load(std::sync::atomic::Ordering::Relaxed));
+    let sources_in = sources::client::has_index();
+    let mut reason = String::new();
     let skip = with(|j| {
-        let ready = j.received > 0 || j.wants_index;
+        let ready = sources_in || j.received > 0 || j.wants_index;
         let skip = !ready || (j.built.is_some() && j.index_quick == Some(quick));
         if !skip {
+            reason = match j.index_quick {
+                None => "first".to_owned(),
+                Some(old) if j.built.is_none() => format!("new world {old:?}"),
+                Some(old) => {
+                    let what = [(old.0 != quick.0, "versions"), (old.1 != quick.1, "recipes received"), (old.2 != quick.2, "catalog or tags")];
+                    what.iter().filter(|(c, _)| *c).map(|(_, w)| *w).collect::<Vec<_>>().join(", ")
+                }
+            };
             j.index_quick = Some(quick);
             j.index_checked = millis;
         }
@@ -318,13 +353,22 @@ fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
         .filter(|t| t.category && t.id != "minecraft:op_blocks")
         .flat_map(|t| t.display_items.iter().map(|s| s.item()))
         .collect();
-    let items: Vec<ItemKey> = keys
+    let mut items: Vec<ItemKey> = keys
         .into_iter()
         .filter(|k| {
             let id = k.id(host).unwrap_or_default();
             id != "minecraft:air" && if shown.is_empty() { !TECHNICAL.contains(&id) } else { shown.contains(k) }
         })
         .collect();
+    // Java JEI's default order (`ingredientSortStages`: mod name, ingredient type, creative menu): Minecraft first,
+    // then each mod, each in its creative tabs' order (items no tab shows after, in registry order).
+    let mut creative: std::collections::HashMap<ItemKey, usize> = std::collections::HashMap::new();
+    for s in tabs.iter().filter(|t| t.category && t.id != "minecraft:op_blocks").flat_map(|t| t.display_items.iter()) {
+        let n = creative.len();
+        creative.entry(s.item()).or_insert(n);
+    }
+    let namespace = |k: ItemKey| k.id(host).map_or_else(String::new, |id| id.split(':').next().unwrap_or("").to_owned());
+    sort_like_java(&mut items, namespace, |k| creative.get(&k).copied());
     let fuels: Vec<ItemKey> = items.iter().copied().filter(|k| host.item_burn_time(*k).unwrap_or(0) > 0).collect();
     // The panel's entries: potions and enchanted books as one stack per potion and per enchantment level.
     let entries = subtypes::entries(host, &items, tabs);
@@ -366,6 +410,11 @@ fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
             seen.push(id);
         }
     }
+    // Each mod's fluids after its items (Java JEI's ingredient-type stage); the order inside each part stays.
+    entries.sort_by_cached_key(|(k, c)| {
+        let ns = namespace(*k);
+        (ns != "minecraft", ns, c.starts_with(state::FLUID))
+    });
     let potions: Vec<String> = host.potions().into_iter().map(|p| p.id).collect();
     let cx = vanilla::Ctx { host, ids: &ids, fuels: &fuels, potions: &potions };
     let mut categories = vanilla::categories(&cx);
@@ -381,9 +430,11 @@ fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
         j.subtypes = subtypes;
         j.item_tabs = item_tabs;
         j.ids = ids;
-        if j.items != entries || j.extra_names != extra_names {
+        let aliases = api::with(|r| r.aliases.len());
+        if j.items != entries || j.extra_names != extra_names || j.alias_count != aliases {
             j.names.clear();
         }
+        j.alias_count = aliases;
         j.items = entries;
         j.extra_names = extra_names;
         j.extra_counts = extra_counts;
@@ -396,7 +447,37 @@ fn ensure_index(host: &mut dyn ClientHost, millis: u64) {
         j.reopen_after_rebuild(&old);
         j.actions.push(Action::Panel);
     });
-    eprintln!("[jei] index rebuilt in {} ms (recipes counted in {} ms)", started.elapsed().as_millis(), counted.as_millis());
+    eprintln!("[jei] index rebuilt in {} ms ({reason})", started.elapsed().as_millis());
+    let _ = counted;
+}
+
+/// Sorts `items` as Java JEI's default list: Minecraft's first, then by namespace; inside each, by `creative` position
+/// (None last, keeping their order).
+fn sort_like_java<K: Copy>(items: &mut [K], namespace: impl Fn(K) -> String, creative: impl Fn(K) -> Option<usize>) {
+    items.sort_by_cached_key(|k| {
+        let ns = namespace(*k);
+        (ns != "minecraft", ns, creative(*k).unwrap_or(usize::MAX))
+    });
+}
+
+#[cfg(test)]
+mod order_tests {
+    #[test]
+    fn the_list_is_ordered_as_java_jei_by_mod_then_creative_menu() {
+        let ids = ["zmod:a", "minecraft:stone", "amod:b", "minecraft:dirt", "minecraft:barrier", "amod:a"];
+        let pos = |i: usize| match ids[i] {
+            "minecraft:dirt" => Some(0),
+            "minecraft:stone" => Some(1),
+            "amod:a" => Some(2),
+            "amod:b" => Some(3),
+            "zmod:a" => Some(4),
+            _ => None,
+        };
+        let mut items: Vec<usize> = (0..ids.len()).collect();
+        super::sort_like_java(&mut items, |i| ids[i].split(':').next().unwrap_or("").to_owned(), pos);
+        let got: Vec<&str> = items.iter().map(|&i| ids[i]).collect();
+        assert_eq!(got, ["minecraft:dirt", "minecraft:stone", "minecraft:barrier", "amod:a", "amod:b", "zmod:a"]);
+    }
 }
 
 /// A full index check that found nothing to rebuild but took long (a frame's budget is ~16 ms) is logged.
@@ -416,6 +497,18 @@ impl Hooks for Mod {
         ] {
             r.register_key_mapping(
                 KeyRegistration::new(id, key).label(label).context(KeyConflictContext::Gui),
+            );
+        }
+        // Java JEI's "Toggle Item List Overlay" (Ctrl+O) and "Focus Search" (Ctrl+F).
+        for (id, key, label) in [
+            ("toggle_overlay", "key.keyboard.o", "key.jei.toggleOverlay"),
+            ("focus_search", "key.keyboard.f", "key.jei.focusSearch"),
+        ] {
+            r.register_key_mapping(
+                KeyRegistration::new(id, key)
+                    .label(label)
+                    .modifiers(ClientModifiers::new(2))
+                    .context(KeyConflictContext::Gui),
             );
         }
         // jei:displays both ways: a client's "?" asks for the table, the server answers in parts.
@@ -551,7 +644,14 @@ impl Hooks for Mod {
                         match player.give_creative(host, &stack) {
                             Ok(_) => {}
                             // Out of creative, JEI's cheat mode asks the server, which checks the
-                            // player may (`/give`, operator level 2).
+                            // player may (`/give`, operator level 2). A player the server gave a lower level is told
+                            // so instead, as Java JEI's `jei.chat.error.no.cheat.permission`.
+                            Err(CreativeGiveError::NotCreative) if player.permission_level(host).is_some_and(|l| l < 2) => {
+                                let line = host
+                                    .translate("jei.chat.error.no.cheat.permission.1")
+                                    .unwrap_or_else(|| "You do not have permission to use JEI cheat mode.".to_owned());
+                                let _ = host.chat_line(Text::literal(line));
+                            }
                             Err(CreativeGiveError::NotCreative) => {
                                 if let Some(id) = item.id(host) {
                                     let _ = host.send_chat(&format!("/give @s {id} {count}"));
@@ -669,7 +769,7 @@ impl Hooks for Mod {
                 j.frame_areas.clone_from(&areas);
                 if j.guide_open || j.hide_list {
                     j.list = None;
-                    j.search_focus = false;
+                    j.leave_search();
                 } else {
                     list::draw(j, host, &mut *event.draw, screen, &areas, screen.mouse);
                 }
@@ -757,7 +857,7 @@ impl Hooks for Mod {
             }
             if !container || guide_open {
                 j.list = None;
-                j.search_focus = false;
+                j.leave_search();
             }
             window::draw(j, host, &mut *event.draw, screen.mouse);
             // A list item dragged toward ghost targets: the targets outlined (the one under the pointer lit), the item
@@ -784,6 +884,15 @@ impl Hooks for Mod {
                 && matches!(j.target_at(screen.mouse), Some(state::Target::Stack(_) | state::Target::Sub(..) | state::Target::Fluid(..)))
             {
                 window::tooltip(j, host, &mut *event.draw, screen.mouse);
+            } else if j.window.is_none()
+                && j.list_press.is_none()
+                && let Some(cats) = clickable::at(screen, screen.mouse)
+                && cats.iter().any(|id| j.categories.iter().any(|c| c.id == *id))
+            {
+                let line = mod_api::Text::literal(tr(host, "jei.tooltip.show.recipes", "Show Recipes"));
+                window::OWN_TOOLTIP.store(true, std::sync::atomic::Ordering::Relaxed);
+                let _ = event.draw.gui_tooltip(&[line], screen.mouse);
+                window::OWN_TOOLTIP.store(false, std::sync::atomic::Ordering::Relaxed);
             }
         });
         // `/jei areas`: outline every area the item list keeps clear of on this screen, for mod authors checking
@@ -815,7 +924,7 @@ impl Hooks for Mod {
         with(|j| event.areas.extend(j.bar_rect));
     }
 
-    fn screen_mouse_button_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+    fn screen_mouse_button_pressed_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
         if overlay_screen(event.screen.id) {
             return Flow::Continue;
         }
@@ -844,11 +953,22 @@ impl Hooks for Mod {
                 j.swallow_release = true;
                 return Flow::Cancel;
             }
-            if bookmarks::press(j, at, event.button, shift) { Flow::Cancel } else { Flow::Continue }
+            if bookmarks::press(j, at, event.button, shift) {
+                return Flow::Cancel;
+            }
+            // A station's arrow (Java JEI's recipe click areas): its recipes.
+            if event.button == 0
+                && let Some(cats) = clickable::at(event.screen, at)
+                && j.open_categories(cats)
+            {
+                j.swallow_release = true;
+                return Flow::Cancel;
+            }
+            Flow::Continue
         })
     }
 
-    fn screen_mouse_button_released_pre(&self, _host: &dyn ClientHost, event: &mut ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
+    fn screen_mouse_button_released_pre(&self, _host: &mut dyn ClientHost, event: &mut ScreenMouseButtonReleasedPreEvent<'_>) -> Flow {
         if overlay_screen(event.screen.id) {
             return Flow::Continue;
         }
@@ -879,14 +999,14 @@ impl Hooks for Mod {
         })
     }
 
-    fn screen_mouse_dragged_pre(&self, _host: &dyn ClientHost, event: &mut ScreenMouseDraggedPreEvent<'_>) -> Flow {
+    fn screen_mouse_dragged_pre(&self, _host: &mut dyn ClientHost, event: &mut ScreenMouseDraggedPreEvent<'_>) -> Flow {
         if overlay_screen(event.screen.id) {
             return Flow::Continue;
         }
         with(|j| if j.window.is_some() || j.dragging.is_some() || j.list_press.is_some() { Flow::Cancel } else { Flow::Continue })
     }
 
-    fn screen_mouse_scrolled_pre(&self, _host: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
+    fn screen_mouse_scrolled_pre(&self, _host: &mut dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
         if overlay_screen(event.screen.id) {
             return Flow::Continue;
         }
@@ -902,7 +1022,7 @@ impl Hooks for Mod {
         })
     }
 
-    fn screen_key_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+    fn screen_key_pressed_pre(&self, host: &mut dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
         if overlay_screen(event.screen.id) {
             return Flow::Continue;
         }
@@ -910,12 +1030,23 @@ impl Hooks for Mod {
         let at = event.screen.mouse;
         // Ctrl+V into the search box: the clipboard, read before JEI's state is locked.
         let paste = if event.key == "key.keyboard.v" && host.modifiers().control() { host.clipboard_text() } else { None };
+        let toggle = chord(host, event.key, "toggle_overlay", "key.keyboard.o");
+        let focus = chord(host, event.key, "focus_search", "key.keyboard.f");
         with(|j| {
             let ctrl = host.modifiers().control();
             // Ctrl+O shows or hides JEI's item list, as Java JEI's "Toggle Item List Overlay" (saved with the options).
-            if ctrl && !j.search_focus && event.key == "key.keyboard.o" {
+            if toggle && !j.search_focus {
                 j.hide_list = !j.hide_list;
                 j.actions.push(Action::SaveOptions);
+                return Flow::Cancel;
+            }
+            // Ctrl+F puts the cursor in the search box, as Java JEI's "Focus Search" (the list shown first).
+            if focus {
+                if j.hide_list {
+                    j.hide_list = false;
+                    j.actions.push(Action::SaveOptions);
+                }
+                j.search_focus = true;
                 return Flow::Cancel;
             }
             if let Some(text) = paste.filter(|_| j.search_focus) {
@@ -951,7 +1082,7 @@ impl Hooks for Mod {
                 let stack = match j.target_at(at) {
                     Some(state::Target::Stack(k)) => Some(ItemStack::of(k)),
                     Some(state::Target::Sub(k, c)) => Some(api::stack_with(k, 1, &c).unwrap_or_else(|| ItemStack::of(k))),
-                    Some(state::Target::Bookmark(i)) => j.bookmarks.get(i).map(|k| ItemStack::of(*k)),
+                    Some(state::Target::Bookmark(i)) if j.bookmark_fluid(i).is_none() => j.bookmarks.get(i).map(|k| ItemStack::of(*k)),
                     _ => None,
                 };
                 if let Some(stack) = stack {
@@ -977,7 +1108,7 @@ impl Hooks for Mod {
             }
             let over = window::hovered_focus(j, at).or_else(|| window::hovered_fluid(j, at).map(Focus::Fluid))
                 .or_else(|| match j.target_at(at) {
-                    Some(state::Target::Bookmark(i)) => j.bookmarks.get(i).map(|k| Focus::Item(*k)),
+                    Some(state::Target::Bookmark(i)) => j.bookmark_focus(i),
                     _ => None,
                 });
             if j.window.is_none() {
@@ -985,6 +1116,7 @@ impl Hooks for Mod {
                 let listed = match j.target_at(at) {
                     Some(state::Target::Stack(item)) => Some(Focus::Item(item)),
                     Some(state::Target::Sub(item, components)) => Some(j.focus_of(item, &components)),
+                    Some(state::Target::Fluid(fluid, _)) => Some(Focus::Fluid(fluid)),
                     _ => None,
                 }
                 .filter(|_| j.list.as_ref().is_some_and(|l| state::inside(l.rect, at)));
@@ -1020,7 +1152,17 @@ impl Hooks for Mod {
                     j.window = j.history.pop();
                 }
                 _ => {
-                    if let (Some(act), Some(f)) = (act, over.clone()) {
+                    // The bookmark key over a recipe's arrow or "+": a recipe bookmark (Java JEI's recipe bookmarks).
+                    let card = match j.target_at(at) {
+                        Some(state::Target::Card(i)) => j.recipe_bookmark_of(i),
+                        Some(state::Target::Plus(_, recipe, _)) => {
+                            j.cards.iter().position(|c| c.recipe == recipe).and_then(|i| j.recipe_bookmark_of(i))
+                        }
+                        _ => None,
+                    };
+                    if let (Some(KeyAct::Bookmark), Some((item, recipe))) = (act, card) {
+                        j.toggle_bookmark_of(item, &recipe);
+                    } else if let (Some(act), Some(f)) = (act, over.clone()) {
                         act_on(j, act, f);
                     } else if let Some(item) = over.as_ref().and_then(Focus::item)
                         && guide(host, event.key, item)
@@ -1033,7 +1175,7 @@ impl Hooks for Mod {
         })
     }
 
-    fn screen_char_typed_pre(&self, _host: &dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow {
+    fn screen_char_typed_pre(&self, _host: &mut dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow {
         if overlay_screen(event.screen.id) {
             return Flow::Continue;
         }
@@ -1085,6 +1227,17 @@ let line = line.trim_start_matches('/');
             with(|j| {
                 j.set_search(text.trim().to_owned());
                 j.actions.push(Action::Panel);
+            });
+        } else if let Some(arg) = rest.strip_prefix("page ") {
+            // The list's page, as "<" and ">" turn it (for scripted tests, whose clicks don't reach JEI): `next`,
+            // `prev` or a page number from 1. The draw after it shows the new page; `/jei perf` times it.
+            with(|j| {
+                let pages = j.list.as_ref().map_or(1, |l| list::pages(j.listed.len(), l.cells.len()));
+                j.list_page = match arg.trim() {
+                    "next" => (j.list_page + 1) % pages,
+                    "prev" => (j.list_page + pages - 1) % pages,
+                    n => n.parse::<usize>().map_or(j.list_page, |n| n.clamp(1, pages) - 1),
+                };
             });
         } else if let Some(item) = rest.strip_prefix("show ").or_else(|| rest.strip_prefix("uses ")) {
             let id = item.trim();
@@ -1168,6 +1321,7 @@ let line = line.trim_start_matches('/');
         } else if rest == "bookmarks clear" {
             with(|j| {
                 j.bookmarks.clear();
+                j.bookmark_recipes.clear();
                 j.actions.push(Action::SaveBookmarks);
             });
         } else {
@@ -1211,6 +1365,11 @@ fn show_panel(host: &mut dyn ClientHost) {
         // Hidden ingredients are listed only in edit mode (on a red background there).
         if !j.edit_mode && !j.hidden.is_empty() {
             listed.retain(|(k, c)| !hidden::is_hidden(j, *k, c));
+        }
+        // Ingredients a mod took out while playing (`api::remove_ingredients_at_runtime`): not listed at all.
+        let removed = api::with(|r| r.runtime_removed.clone());
+        if !removed.is_empty() {
+            listed.retain(|(k, c)| !api::runtime_removed(&removed, k.id(host).unwrap_or_default(), c));
         }
         j.listed = listed.clone();
         j.listed_gen += 1;
