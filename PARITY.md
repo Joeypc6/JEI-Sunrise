@@ -4,8 +4,9 @@ Audited 2026-12-05 against Just Enough Items for Minecraft Java 1.21 (mezz/JustE
 version **0.5.7** (Sunrise Dev `ba1f24e`). Where the next, unreleased version changes a row, the note says so. That
 version targets Sunrise main after sunrise-org/sunrise#7998 and is not counted here.
 
-Evidence: the code, unit tests, and in-game runs on Sunrise (Windows play tests up to 0.5.7, offscreen and windowed
-runs on a Linux test machine). Rows with no test or in-game evidence are marked Untested.
+Evidence: the code, unit tests, and Windows play tests of 0.5.7 on Sunrise. Only runs on a Windows PC count as
+in-game evidence (runs on the Linux build machine do not). A PC re-run of every Same row, with logs and screenshots
+cited here, is scheduled; rows with no evidence are marked Untested.
 
 **Parity: 34 of 52 rows Same = 65%.** (Engine-blocked 2, Missing 7, Differs 7, Untested 2.)
 
@@ -35,7 +36,7 @@ runs on a Linux test machine). Rows with no test or in-game evidence are marked 
 | 22 | Clicking a category's title or tab icon shows the whole category | Same | |
 | 23 | "+" moves a recipe's items into the crafting grid, missing items in red | Same | |
 | 24 | Shift + "+" moves as many sets as fit | Untested | |
-| 25 | Clicking a station's arrow (crafting table, 2x2 grid, furnaces, brewing stand, anvil, smithing table) shows its recipes | Missing | Added for the next version (tested in-game) |
+| 25 | Clicking a station's arrow (crafting table, 2x2 grid, furnaces, brewing stand, anvil, smithing table) shows its recipes | Missing | Added for the next version; not yet tested on a PC |
 | 26 | Hover tooltips on recipe slots, recipe id with advanced tooltips | Untested | Slot tooltips work; the recipe id line is untested |
 | 27 | Bookmark items | Same | |
 | 28 | Bookmark recipes | Same | |
