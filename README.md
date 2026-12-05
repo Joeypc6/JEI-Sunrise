@@ -5,7 +5,7 @@
 Just Enough Items (mezz, MIT; see `LICENSE`, `NOTICE`) as a native mod on Sunrise's mod API: Hooks only, no mixins,
 no `[[inject]]`, no game internals. It is a rewrite on Sunrise's own recipe-viewer APIs, not a copy of the Java mod.
 
-- **Mod ID**: `jei`, **version** 0.5.8-alpha.1.
+- **Mod ID**: `jei`, **version** 0.5.8.
 - **Game build:** Minecraft 26.3, Sunrise Dev `814d486` (`814d486a73389a36d02a4e5b1e04e43edd13a439`).
 - **Install:** on a Sunrise build without a built-in JEI. Dev `814d486` and older ship their own `jei`, and the game
   refuses two mods with the same id; there, use the built-in one. Bookmarks from the built-in one come over by

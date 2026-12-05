@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.8-alpha.1 (2026-12-05)
+## 0.5.8 (2026-12-05)
 
 Built against Sunrise Dev `814d486`. Install it on a Sunrise build without a built-in JEI (sunrise#7998); see
 docs/MIGRATION.md.
