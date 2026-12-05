@@ -51,7 +51,7 @@ keyboard input. That run is scheduled. Until then those rows are **Untested**, w
 | 31 | Cheat mode: take items from the list | Untested | Needs the real-input run |
 | 32 | Cheat mode checks the server's permission level | Differs | No permission check before giving (code) |
 | 33 | Edit mode: hide items from the list | Untested | Needs the real-input run |
-| 34 | Options / config screen | Differs | An options panel with a subset of Java JEI's options (code) |
+| 34 | Options / config screen | Differs | An options panel with a subset of Java JEI's options (code). The next version adds bookmarks to the front, the search modes, the centred search bar and fluid look-up; giving onto the cursor in cheat mode needs [sunrise#8078](https://github.com/sunrise-org/sunrise/issues/8078) |
 | 35 | Recipes ready as soon as a world is joined | Differs | Run B "index before any screen": `items 0 cards 0 categories 0` until a container screen opens, then `items 1932 cards 4692 categories 22`; fixed for the next version |
 | 36 | Crafting category | Same | Run B "uses crafting_table" |
 | 37 | Smelting, blasting, smoking categories | Same | Run B "uses furnace", "uses blast_furnace", "uses smoker" |
