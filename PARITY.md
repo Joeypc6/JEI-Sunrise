@@ -1,65 +1,71 @@
 # Parity with Java JEI
 
 Audited 2026-12-05 against Just Enough Items for Minecraft Java 1.21 (mezz/JustEnoughItems), for the released
-version **0.5.7** (Sunrise Dev `ba1f24e`). Where the next, unreleased version changes a row, the note says so. That
-version targets Sunrise main after sunrise-org/sunrise#7998 and is not counted here.
+version **0.5.7** (`jei-0.5.7.smod`, sha256 `373cf0946161fcf878d92fd59c6e8c3bdebaebd11fbaf03b57305a106390239c`, the
+release asset) on Sunrise Dev `ba1f24e`. Where the next, unreleased version changes a row, the note says so; that
+version is not counted here.
 
-Evidence: the code, unit tests, and Windows play tests of 0.5.7 on Sunrise. Only runs on a Windows PC count as
-in-game evidence (runs on the Linux build machine do not). A PC re-run of every Same row, with logs and screenshots
-cited here, is scheduled; rows with no evidence are marked Untested.
+**Evidence rule:** a row is Same only with evidence from a game run on a Windows PC (screenshots, log lines, named
+test steps). Runs on the Linux build machine don't count. Two PC runs on 2026-12-05, profile `jeitest`, Dev `ba1f24e`:
+- **Run A** (manual, 14:21): survival and creative inventories, typed search.
+- **Run B** (scripted, one pass, 91 s, 0 panics): index before and after a screen, every search kind, every station
+  category, a multi-category item. Its steps are named below in quotes.
 
-**Parity: 34 of 52 rows Same = 65%.** (Engine-blocked 2, Missing 7, Differs 7, Untested 2.)
+Sunrise skips mod mouse and key hooks for scripted (agent) input, so clicks and keys need a run with real mouse and
+keyboard input. That run is scheduled. Until then those rows are **Untested**, whatever the code does.
 
-| # | Feature (Java JEI) | Status | Notes |
+**Parity: 22 of 52 rows Same = 42%.** (Untested 14, Missing 7, Differs 7, Engine-blocked 2.)
+
+| # | Feature (Java JEI) | Status | Evidence / notes |
 |---|---|---|---|
-| 1 | Item list beside container screens, with pages | Same | |
-| 2 | Item list on the creative inventory, around its tabs | Same | |
-| 3 | List keeps clear of a screen's side panels (GUI exclusion areas) | Same | |
-| 4 | Fluids in the list | Same | |
-| 5 | Plain text search | Same | |
-| 6 | `@mod` search | Same | |
-| 7 | `#tag` search | Same | |
-| 8 | `$tooltip` search | Same | |
-| 9 | `%creative tab` search | Same | |
-| 10 | `&resource id` search | Same | |
-| 11 | `-` exclusion and `\|` OR in search | Same | |
+| 1 | Item list beside container screens, with pages | Same | Run A + B "row1 survival inventory": list and page counter beside the survival inventory |
+| 2 | Item list on the creative inventory | Same | Run A: list beside the creative tabs |
+| 3 | List keeps clear of a screen's side panels (exclusion areas) | Same | Run A: the list leaves the creative tabs and the inventory panel clear |
+| 4 | Fluids in the list | Same | Run B "search water": the water fluid is listed with the water items |
+| 5 | Plain text search | Same | Run A: typed "diamond"; Run B "search diamond" |
+| 6 | `@mod` search | Same | Run B "search @minecraft sword": the swords |
+| 7 | `#tag` search | Same | Run B "search #logs": logs and stripped logs |
+| 8 | `$tooltip` search | Same | Run B "search $applies": the smithing templates |
+| 9 | `%creative tab` search | Same | Run B "search %redstone": the Redstone tab's items |
+| 10 | `&resource id` search | Same | Run B "search &diamond_sword": one item |
+| 11 | `-` exclusion and `\|` OR in search | Same | Run B "search sword -diamond" (no diamond sword), "search apple\|bread" |
 | 12 | `^colour` search | Engine-blocked | Needs item colours from the engine: [sunrise#7179](https://github.com/sunrise-org/sunrise/issues/7179) |
 | 13 | Search history (up and down arrows in the search box) | Missing | |
 | 14 | Search aliases | Missing | |
 | 15 | Ctrl+F focuses the search box | Missing | |
-| 16 | Show/hide the list key (Ctrl+O) | Differs | Works, but fixed to Ctrl+O; not in Options > Controls |
-| 17 | R / U / A keys, rebindable in Controls | Same | |
-| 18 | Left-click an item for recipes, right-click for uses | Same | |
-| 19 | Recipe window: category tabs and pages | Same | |
-| 20 | Back through recipe history (Backspace) | Same | |
-| 21 | Catalysts (stations) beside a category | Same | |
-| 22 | Clicking a category's title or tab icon shows the whole category | Same | |
-| 23 | "+" moves a recipe's items into the crafting grid, missing items in red | Same | |
-| 24 | Shift + "+" moves as many sets as fit | Untested | |
-| 25 | Clicking a station's arrow (crafting table, 2x2 grid, furnaces, brewing stand, anvil, smithing table) shows its recipes | Missing | Added for the next version; not yet tested on a PC |
-| 26 | Hover tooltips on recipe slots, recipe id with advanced tooltips | Untested | Slot tooltips work; the recipe id line is untested |
-| 27 | Bookmark items | Same | |
-| 28 | Bookmark recipes | Same | |
+| 16 | Show/hide the list key (Ctrl+O) | Differs | Fixed to Ctrl+O in the code; not in Options > Controls |
+| 17 | R / U / A keys, rebindable in Controls | Untested | Needs the real-input run |
+| 18 | Left-click an item for recipes, right-click for uses | Untested | Needs the real-input run (agent clicks don't reach mods) |
+| 19 | Recipe window: category tabs and pages | Same | Run B "uses furnace", "show iron_ingot": tabs per category and a page counter (paging by click is in row 18's run) |
+| 20 | Back through recipe history (Backspace) | Untested | Needs the real-input run |
+| 21 | Catalysts (stations) beside a category | Same | Run B: station icons beside every category (crafting table, furnaces, campfires...) |
+| 22 | Clicking a category's title or tab icon shows the whole category | Untested | Needs the real-input run |
+| 23 | "+" moves a recipe's items into the crafting grid, missing items in red | Untested | Needs the real-input run |
+| 24 | Shift + "+" moves as many sets as fit | Untested | Needs the real-input run |
+| 25 | Clicking a station's arrow shows its recipes | Missing | Added for the next version; not yet tested on a PC |
+| 26 | Hover tooltips on recipe slots, recipe id with advanced tooltips | Untested | |
+| 27 | Bookmark items | Untested | Needs the real-input run |
+| 28 | Bookmark recipes | Untested | Needs the real-input run |
 | 29 | Bookmark fluids | Missing | |
-| 30 | Bookmarks kept between sessions | Differs | Can be lost when they load before the item list is ready; fixed for the next version |
-| 31 | Cheat mode: take items from the list | Same | |
-| 32 | Cheat mode checks the server's permission level | Differs | No permission check before giving |
-| 33 | Edit mode: hide items from the list | Same | |
-| 34 | Options / config screen | Differs | An options panel with a subset of Java JEI's options |
-| 35 | Recipes ready as soon as a world is joined | Differs | The list can stay empty until a container screen opens; fixed for the next version |
-| 36 | Crafting category | Same | |
-| 37 | Smelting, blasting, smoking categories | Same | |
-| 38 | Campfire cooking category | Same | |
-| 39 | Stonecutting category | Same | |
-| 40 | Smithing category (incl. trims) | Same | |
-| 41 | Brewing category | Same | |
-| 42 | Anvil category (repairs, enchanted books) | Same | |
-| 43 | Composting category | Same | |
-| 44 | Fuel category | Same | |
+| 30 | Bookmarks kept between sessions | Differs | Can be lost when they load before the item list is ready (code); fixed for the next version |
+| 31 | Cheat mode: take items from the list | Untested | Needs the real-input run |
+| 32 | Cheat mode checks the server's permission level | Differs | No permission check before giving (code) |
+| 33 | Edit mode: hide items from the list | Untested | Needs the real-input run |
+| 34 | Options / config screen | Differs | An options panel with a subset of Java JEI's options (code) |
+| 35 | Recipes ready as soon as a world is joined | Differs | Run B "index before any screen": `items 0 cards 0 categories 0` until a container screen opens, then `items 1932 cards 4692 categories 22`; fixed for the next version |
+| 36 | Crafting category | Same | Run B "uses crafting_table" |
+| 37 | Smelting, blasting, smoking categories | Same | Run B "uses furnace", "uses blast_furnace", "uses smoker" |
+| 38 | Campfire cooking category | Same | Run B "uses campfire" |
+| 39 | Stonecutting category | Same | Run B "uses stonecutter" |
+| 40 | Smithing category (incl. trims) | Same | Run B "uses smithing_table" |
+| 41 | Brewing category | Same | Run B "uses brewing_stand" |
+| 42 | Anvil category (repairs, enchanted books) | Same | Run B "uses anvil" |
+| 43 | Composting category | Same | Run B "uses composter": chances per item |
+| 44 | Fuel category | Same | Run B "uses furnace": a Fuel tab beside Smelting |
 | 45 | Grindstone category | Missing | |
-| 46 | Information pages | Same | |
-| 47 | Plugin API: categories, recipes, catalysts, transfer handlers, subtypes, extra stacks | Same | Rust API with the same parts; used by AE2, Tinkers, Iron Furnaces, Hostile Neural Networks |
-| 48 | Plugin API: GUI handlers, global extra areas, ghost ingredients (drag onto filter slots) | Same | |
+| 46 | Information pages | Untested | |
+| 47 | Plugin API: categories, recipes, catalysts, transfer handlers, subtypes, extra stacks | Untested | Used by AE2, Tinkers, Iron Furnaces, Hostile Neural Networks; no PC run of a dependent cited yet |
+| 48 | Plugin API: GUI handlers, global extra areas, ghost ingredients | Untested | As row 47 |
 | 49 | Runtime API: hide and add ingredients while playing | Missing | Hiding is by edit mode only |
 | 50 | Translations | Differs | 11 languages; Java JEI has many more |
 | 51 | Item list drawing cost | Engine-blocked | About 0.35 ms a frame with the list open, nearly all in the engine's GUI item draws: [sunrise#7223](https://github.com/sunrise-org/sunrise/issues/7223) |
