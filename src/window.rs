@@ -463,7 +463,7 @@ fn draw_card(jei: &mut Jei, host: &dyn ClientHost, draw: &mut dyn DrawContext, c
     }
     let marks: Vec<(u32, u32)> = jei.plus_states.get(&card.recipe).map(|s| s.marks.clone()).unwrap_or_default();
     // JEI marks the missing ingredients only while the pointer is on "+".
-    let plus_rect = [x + card.size[0] + PAD + 3.0, y + h + PAD - 13.0, 13.0, 13.0];
+    let plus_rect = plus_rect(card, [x, y], h);
     let on_plus = plus.is_some() && inside(plus_rect, mouse);
     if !on_plus {
         missing.clear();
@@ -893,6 +893,28 @@ pub(crate) fn role_name(r: Role) -> &'static str {
 }
 
 // jeiA: stepping through a slot's alternatives and the links between a recipe's slots.
+/// "+": the card's own spot (`Card::plus_at`, from its top left), else beside its bottom right corner.
+fn plus_rect(card: &Card, [x, y]: [f32; 2], h: f32) -> [f32; 4] {
+    match card.plus_at {
+        Some([dx, dy]) => [x + dx, y + dy, 13.0, 13.0],
+        None => [x + card.size[0] + PAD + 3.0, y + h + PAD - 13.0, 13.0, 13.0],
+    }
+}
+
+#[cfg(test)]
+mod plus_tests {
+    use super::*;
+
+    /// No position keeps today's corner; a card's own is read from its top left, whatever the row's height.
+    #[test]
+    fn plus_sits_where_the_card_says() {
+        let mut card = Card::new(0, [100.0, 40.0], "a:b");
+        assert_eq!(plus_rect(&card, [10.0, 20.0], 50.0), [118.0, 62.0, 13.0, 13.0]);
+        card.plus_at = Some([40.0, 120.0]);
+        assert_eq!(plus_rect(&card, [10.0, 20.0], 50.0), [50.0, 140.0, 13.0, 13.0]);
+    }
+}
+
 #[cfg(test)]
 mod cycle_tests {
     use super::*;
