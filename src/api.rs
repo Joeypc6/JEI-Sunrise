@@ -62,6 +62,8 @@ pub struct RecipeDef {
     /// (where, text, ARGB colour). The text is a translation key or literal.
     pub texts: Vec<([f32; 2], String, u32)>,
     pub arrow: Option<[f32; 2]>,
+    /// Where "+" sits: its top left from the card's top left (`transfer_button`). None: beside the bottom right corner.
+    pub plus_at: Option<[f32; 2]>,
     pub shapeless: bool,
     /// A GUI sprite under the card: (sprite, [u, v, w, h]).
     pub background: Option<(String, [f32; 4])>,
@@ -234,7 +236,7 @@ mod animation_tests {
 
 impl RecipeDef {
     pub fn new(id: &str, size: [f32; 2]) -> Self {
-        Self { id: id.to_owned(), size, slots: Vec::new(), fluids: Vec::new(), texts: Vec::new(), arrow: None, shapeless: false, background: None, hovers: Vec::new(), sprites: Vec::new(), bare_fluids: Vec::new(), icons: Vec::new(), animated: Vec::new(), animations: Vec::new(), centered: Vec::new(), frameless: false, sprites_under: Vec::new(), cycle_texts: Vec::new() }
+        Self { id: id.to_owned(), size, slots: Vec::new(), fluids: Vec::new(), texts: Vec::new(), arrow: None, plus_at: None, shapeless: false, background: None, hovers: Vec::new(), sprites: Vec::new(), bare_fluids: Vec::new(), icons: Vec::new(), animated: Vec::new(), animations: Vec::new(), centered: Vec::new(), frameless: false, sprites_under: Vec::new(), cycle_texts: Vec::new() }
     }
     fn slot(mut self, x: f32, y: f32, role: SlotRole, items: &[(&str, u32)]) -> Self {
         self.slots.push(SlotDef { x, y, role, items: items.iter().map(|(i, n)| ((*i).to_owned(), *n)).collect(), chance: None });
@@ -286,6 +288,12 @@ impl RecipeDef {
     }
     pub fn arrow(mut self, x: f32, y: f32) -> Self {
         self.arrow = Some([x, y]);
+        self
+    }
+    /// Moves the "+" button (JEI's `IRecipeLayoutBuilder.moveRecipeTransferButton`): its top left, from the card's top
+    /// left. The button is 13 wide and high. Without it "+" sits beside the card's bottom right corner.
+    pub fn transfer_button(mut self, x: f32, y: f32) -> Self {
+        self.plus_at = Some([x, y]);
         self
     }
     pub fn shapeless(mut self) -> Self {

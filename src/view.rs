@@ -50,6 +50,9 @@ pub(crate) struct Card {
     /// Lines of text: where, the text, its colour.
     pub texts: Vec<([f32; 2], String, u32)>,
     pub arrow: Option<[f32; 2]>,
+    /// Where "+" sits, its top left from the card's top left (JEI's `moveRecipeTransferButton`); None: beside the
+    /// card's bottom right corner.
+    pub plus_at: Option<[f32; 2]>,
     pub shapeless: bool,
     /// A GUI sprite drawn under the card, and its part (u, v, w, h) and texture size.
     pub background: Option<(String, [f32; 4], [f32; 2])>,
@@ -111,6 +114,7 @@ impl Card {
             wells: Vec::new(),
             texts: Vec::new(),
             arrow: None,
+            plus_at: None,
             shapeless: false,
             background: None,
             recipe: recipe.to_owned(),

@@ -201,6 +201,9 @@ fn card(cx: &Ctx<'_>, index: usize, cat: &Value, id: &str, r: &Value) -> Option<
     if let Some(arrow) = cat["arrow"].as_array() {
         c.arrow = Some([arrow.first()?.as_f64()? as f32, arrow.get(1)?.as_f64()? as f32]);
     }
+    if let Some(at) = cat["transfer_button"].as_array() {
+        c.plus_at = Some([at.first()?.as_f64()? as f32, at.get(1)?.as_f64()? as f32]);
+    }
     c.shapeless = cat["shapeless"].as_bool().unwrap_or(false);
     if let Some(bg) = cat["background"].as_object() {
         let uv: Vec<f32> = bg.get("uv").and_then(Value::as_array).into_iter().flatten()
@@ -337,6 +340,7 @@ pub(crate) fn add_api(cx: &Ctx<'_>, categories: &mut Vec<Category>, cards: &mut 
             };
             let mut c = Card::new(index, def.size, &def.id);
             c.arrow = def.arrow;
+            c.plus_at = def.plus_at;
             c.shapeless = def.shapeless;
             c.background = def.background.map(|(s, uv)| (s, uv, [256.0, 256.0]));
             for s in def.slots {

@@ -102,6 +102,7 @@ Two ways, both native to Sunrise; use either or both.
   "recipe_type": "powah:energizing",        // or a list; read with recipes_of_type (your own type is fine)
   "recipes": [ { ... } ],                   // more recipes, written as recipe files would be
   "size": [130, 50], "arrow": [44, 9], "shapeless": false,
+  "transfer_button": [117, 50],             // optional: "+"'s top left from the card's top left (13x13); default: beside the bottom right corner
   "background": {"sprite": "powah:gui/jei_energizing", "uv": [0, 0, 130, 50]},
   "slots": [
     {"x": 1, "y": 1, "role": "input", "path": "ingredients", "columns": 3, "step": 18, "max": 6},
@@ -149,6 +150,8 @@ again on every index build (joining a world, a resource reload, the server's rec
 `text_tr` (added 2026-11-13; `text` unchanged): `key` with `%s` per argument, each argument literal or, written with
 `jei::api::tr_arg(key)`, translated on the client (Ender IO's enchanter: `text_tr(x, y, "%s %s",
 &[&tr_arg("enchantment.enderio.repellent"), &tr_arg("enchantment.level.1")])` shows "Repellent I").
+`transfer_button(x, y)` (JEI's `moveRecipeTransferButton`; optional, the default is beside the card's bottom right
+corner): where "+" sits on the card, its top left from the card's top left; the button is 13 wide and high.
 `jei::api::show(item, uses)` opens the window on an item from your own code.
 `jei::api::register_transfer(menu, category)` (added 2026-11-16, 0.3.1): "+" on `category`'s cards while a screen of
 mod menu type `menu` is open; the server's `MenuPart::menu_transfer` for that menu gets the card's id as `recipe`.
